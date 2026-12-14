@@ -1,60 +1,104 @@
-# CodeIgniter 4 Framework
+# Simulasi & Try Out CAT CPNS
 
-## What is CodeIgniter?
+Aplikasi web **Simulasi & Try Out CAT CPNS** berbasis **CodeIgniter 4 (PHP 8.4)**, **MySQL 8.4**, dan **Docker Compose**. Mendukung manajemen materi belajar, bank soal (import langsung dari berbagai format PDF), simulasi CAT dengan timer server-validated & auto-save, latihan per sub-materi berbasis paket, penilaian resmi SKD CPNS (TWK, TIU, TKP bobot 1–5), serta aktivasi Premium otomatis melalui **Midtrans Snap Payment Gateway**.
 
-CodeIgniter is a PHP full-stack web framework that is light, fast, flexible and secure.
-More information can be found at the [official site](https://codeigniter.com).
+---
 
-This repository holds the distributable version of the framework.
-It has been built from the
-[development repository](https://github.com/codeigniter4/CodeIgniter4).
+## Fitur Utama
 
-More information about the plans for version 4 can be found in [CodeIgniter 4](https://forum.codeigniter.com/forumdisplay.php?fid=28) on the forums.
+1. **Simulasi & Try Out CAT SKD (`/tryout`):**
+   - Timer mundur di sisi klien yang disinkronkan secara berkala dengan batas waktu server (`ends_at`).
+   - Penyimpanan jawaban otomatis per klik opsi via AJAX + penanda **Ragu-ragu** dan navigasi nomor soal responsif.
+   - Submit otomatis saat waktu habis dan rekap skor per subtes (`TWK`, `TIU`, `TKP`), status kelulusan *Passing Grade*, serta pembahasan lengkap.
+2. **Latihan Soal Per Sub-Materi (`/latihan`):**
+   - Paket latihan khusus per subtes (`TWK`, `TIU`, `TKP`) dengan mode simulasi CAT maupun mode latihan acak cepat per topik.
+3. **Materi Belajar (`/materi`):**
+   - Modul belajar terkelompok per kategori `TWK`, `TIU`, `TKP` beserta pelacakan progres selesai dan dukungan lampiran PDF.
+4. **Import Bank Soal dari PDF & Manajemen Soal (`/admin/questions`):**
+   - Ekstraksi PDF otomatis menggunakan `smalot/pdfparser` untuk berbagai format soal, kunci jawaban, pembahasan, notasi matematika, hingga deteksi sub-materi.
+   - Pemisahan otomatis ke tipe **Try Out** (`tryout`) maupun **Latihan Sub-Materi** (`practice`) dalam satu kali proses import.
+   - Skoring resmi CAT BKN: **TWK & TIU** (`+5` benar / `0` salah), **TKP** (skala bobot bertingkat `1–5` tiap opsi).
+5. **Akses Premium & Pembayaran Otomatis Midtrans (`/upgrade` & `/admin/orders`):**
+   - Mendukung **QRIS, ShopeePay, GoPay, DANA, OVO, dan Virtual Account Bank** via Midtrans Snap (Sandbox & Production).
+   - Verifikasi otomatis melalui webhook SHA-512 (`/payment/webhook/midtrans`) maupun pengecekan status langsung server-to-server (`/upgrade/check/{orderCode}`), tanpa perlu unggah bukti transfer manual.
+6. **Panel Administrator:**
+   - Kelola Materi, Bank Soal, Paket & Passing Grade (termasuk edit durasi & kunci akses Free/Premium), Rekap Hasil Peserta, Verifikasi Pembayaran, serta Kelola Pengguna.
 
-You can read the [user guide](https://codeigniter.com/user_guide/)
-corresponding to the latest version of the framework.
+---
 
-## Important Change with index.php
+## Teknologi
 
-`index.php` is no longer in the root of the project! It has been moved inside the *public* folder,
-for better security and separation of components.
+- **Backend:** CodeIgniter 4, PHP 8.4 (`intl`, `mbstring`, `pdo_mysql`, `mysqli`, `zip`, `curl`, `opcache`)
+- **Database:** MySQL 8.4 (Migrations & Seeders CodeIgniter 4)
+- **Frontend:** HTML5, CSS3, Bootstrap 5, Chart.js, Vanilla JS / Fetch API
+- **PDF Parser:** `smalot/pdfparser`
+- **Payment Gateway:** Midtrans Snap & Core API v2
+- **Containerization:** Docker & Docker Compose (`app`, `db`, `phpmyadmin`)
 
-This means that you should configure your web server to "point" to your project's *public* folder, and
-not to the project root. A better practice would be to configure a virtual host to point there. A poor practice would be to point your web server to the project root and expect to enter *public/...*, as the rest of your logic and the
-framework are exposed.
+---
 
-**Please** read the user guide for a better explanation of how CI4 works!
+## Cara Menjalankan di Lokal (Docker)
 
-## Repository Management
+1. **Clone repository dan masuk ke direktori proyek:**
+   ```bash
+   git clone https://github.com/midnigth123/soalcpns_app.git
+   cd soalcpns_app
+   ```
 
-We use GitHub issues, in our main repository, to track **BUGS** and to track approved **DEVELOPMENT** work packages.
-We use our [forum](http://forum.codeigniter.com) to provide SUPPORT and to discuss
-FEATURE REQUESTS.
+2. **Siapkan file `.env`:**
+   ```bash
+   cp .env.example .env
+   ```
+   *(Atur `app.baseURL` sesuai port lokal, default `http://localhost:8088/`).*
 
-This repository is a "distribution" one, built by our release preparation script.
-Problems with it can be raised on our forum, or as issues in the main repository.
+3. **Jalankan container Docker & install dependensi Composer:**
+   ```bash
+   docker compose up -d --build
+   docker compose exec app composer install
+   ```
 
-## Contributing
+4. **Jalankan Migrasi & Seeder awal:**
+   ```bash
+   docker compose exec app php spark migrate
+   docker compose exec app php spark db:seed InitialSeeder
+   ```
 
-We welcome contributions from the community.
+5. **Akses Aplikasi:**
+   - Aplikasi Web: `http://localhost:8088`
+   - phpMyAdmin: `http://localhost:8081`
+   - MySQL Host Port: `127.0.0.1:3308` (`db`: `soalcpns_db`, `user`: `cpns_user`)
 
-Please read the [*Contributing to CodeIgniter*](https://github.com/codeigniter4/CodeIgniter4/blob/develop/CONTRIBUTING.md) section in the development repository.
+---
 
-## Server Requirements
+## Akun Default Seeder (`InitialSeeder`)
 
-PHP version 8.1 or higher is required, with the following extensions installed:
+| Role | Email | Password |
+| :--- | :--- | :--- |
+| Administrator | `admin@cpns.test` | `admin123` |
+| Peserta | `peserta@cpns.test` | `peserta123` |
 
-- [intl](http://php.net/manual/en/intl.requirements.php)
-- [mbstring](http://php.net/manual/en/mbstring.installation.php)
+> **Penting:** Segera ubah kata sandi default sebelum aplikasi dipublikasikan ke server produksi.
 
-> [!WARNING]
-> - The end of life date for PHP 7.4 was November 28, 2022.
-> - The end of life date for PHP 8.0 was November 26, 2023.
-> - If you are still using PHP 7.4 or 8.0, you should upgrade immediately.
-> - The end of life date for PHP 8.1 will be December 31, 2025.
+---
 
-Additionally, make sure that the following extensions are enabled in your PHP:
+## Konfigurasi Midtrans (Pembayaran Otomatis)
 
-- json (enabled by default - don't turn it off)
-- [mysqlnd](http://php.net/manual/en/mysqlnd.install.php) if you plan to use MySQL
-- [libcurl](http://php.net/manual/en/curl.requirements.php) if you plan to use the HTTP\CURLRequest library
+Anda dapat mengatur kunci **Client Key** dan **Server Key** Midtrans langsung dari **Panel Administrator &rarr; Verifikasi Pembayaran** (`/admin/orders`), atau melalui variabel environment di `.env`:
+
+```ini
+MIDTRANS_IS_PRODUCTION = false
+MIDTRANS_CLIENT_KEY = SB-Mid-client-xxxxxx
+MIDTRANS_SERVER_KEY = SB-Mid-server-xxxxxx
+```
+
+- Gunakan **Mode Sandbox** (`MIDTRANS_IS_PRODUCTION = false`) saat uji coba di lokal menggunakan simulator `https://simulator.sandbox.midtrans.com`.
+- Saat *go-live* di domain `https://...`, aktifkan **Mode Production** dan daftarkan URL webhook berikut pada Dashboard Midtrans (**Settings &rarr; Configuration &rarr; Payment Notification URL**):
+  ```
+  https://domainanda.com/payment/webhook/midtrans
+  ```
+
+---
+
+## Lisensi
+
+Proyek ini dilisensikan di bawah **MIT License** — lihat berkas [LICENSE](LICENSE) untuk detail lengkap.
