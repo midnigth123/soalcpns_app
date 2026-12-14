@@ -1,0 +1,70 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: soalcpns_app
+    restart: unless-stopped
+    ports:
+      - "8088:80"
+    volumes:
+      - .:/var/www/html
+    environment:
+      TZ: Asia/Jakarta
+      CI_ENVIRONMENT: production
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - cpns_network
+
+  db:
+    image: mysql:8.4
+    container_name: soalcpns_db
+    restart: unless-stopped
+    command:
+      - --default-time-zone=+07:00
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --mysql-native-password=ON
+    environment:
+      TZ: Asia/Jakarta
+      MYSQL_DATABASE: soalcpns_db
+      MYSQL_USER: cpns_user
+      MYSQL_PASSWORD: cpns_secret_password
+      MYSQL_ROOT_PASSWORD: root_secret_password
+    ports:
+      - "3308:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot_secret_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - cpns_network
+
+  phpmyadmin:
+    image: phpmyadmin:5.2
+    container_name: soalcpns_pma
+    restart: unless-stopped
+    environment:
+      PMA_HOST: db
+      PMA_PORT: 3306
+      PMA_ARBITRARY: 0
+      TZ: Asia/Jakarta
+    ports:
+      - "8081:80"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - cpns_network
+
+volumes:
+  mysql_data:
+
+networks:
+  cpns_network:
+    driver: bridge

@@ -1,0 +1,34 @@
+# Environment & Secrets
+.env
+*.env
+!.env.example
+writable/uploads/payment_settings.json
+
+# Composer & Build Artifacts
+/vendor/
+/build/
+.phpunit.result.cache
+
+# CodeIgniter 4 Writable Runtime Files
+/writable/cache/*
+!/writable/cache/.gitkeep
+!/writable/cache/index.html
+/writable/debugbar/*
+!/writable/debugbar/.gitkeep
+!/writable/debugbar/index.html
+/writable/logs/*
+!/writable/logs/.gitkeep
+!/writable/logs/index.html
+/writable/session/*
+!/writable/session/.gitkeep
+!/writable/session/index.html
+/writable/uploads/*
+!/writable/uploads/.gitkeep
+!/writable/uploads/index.html
+
+# OS & Editor Files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
