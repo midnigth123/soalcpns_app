@@ -27,6 +27,14 @@ class PaymentWebhookController extends BaseController
         }
 
         $orderCode  = is_scalar($payload['order_id'] ?? null) ? trim((string) $payload['order_id']) : '';
+        if ($orderCode !== '' && str_starts_with($orderCode, 'payment_notif_test_')) {
+            return $this->response->setJSON([
+                'status'     => 'ok',
+                'order_code' => $orderCode,
+                'message'    => 'Test notification verified.',
+            ]);
+        }
+
         $orderModel = new PaymentOrderModel();
         $order      = $orderModel->where('order_code', $orderCode)->first();
 
