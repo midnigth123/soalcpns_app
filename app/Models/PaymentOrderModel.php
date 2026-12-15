@@ -27,18 +27,46 @@ class PaymentOrderModel extends Model
         'verified_at',
     ];
 
-    public function getByUser(int $userId): array
+    public function getByUser(int $userId, int $limit = 50): array
     {
-        return $this->where('user_id', $userId)
-            ->orderBy('id', 'DESC')
-            ->findAll();
+        $builder = $this->where('user_id', $userId)
+            ->orderBy('id', 'DESC');
+
+        if ($limit > 0) {
+            $builder->limit($limit);
+        }
+
+        return $builder->findAll();
     }
 
-    public function getAllWithUser(): array
+    public function getAllWithUser(int $limit = 200): array
     {
-        return $this->select('payment_orders.*, users.name AS user_name, users.email AS user_email, users.is_premium')
+        $builder = $this->select('payment_orders.*, users.name AS user_name, users.email AS user_email, users.is_premium')
             ->join('users', 'users.id = payment_orders.user_id')
-            ->orderBy('payment_orders.id', 'DESC')
-            ->findAll();
+            ->orderBy('payment_orders.id', 'DESC');
+
+        if ($limit > 0) {
+            $builder->limit($limit);
+        }
+
+        return $builder->findAll();
+    }
+
+    public function getPaginatedWithUser(?string $search = null, int $perPage = 50): array
+    {
+        $this->select('payment_orders.*, users.name AS user_name, users.email AS user_email, users.is_premium')
+            ->join('users', 'users.id = payment_orders.user_id')
+            ->orderBy('payment_orders.id', 'DESC');
+
+        $trimmed = trim((string) $search);
+        if ($trimmed !== '') {
+            $this->groupStart()
+                ->like('payment_orders.order_code', $trimmed)
+                ->orLike('users.name', $trimmed)
+                ->orLike('users.email', $trimmed)
+                ->groupEnd();
+        }
+
+        return $this->paginate(max(1, min(200, $perPage)));
     }
 }

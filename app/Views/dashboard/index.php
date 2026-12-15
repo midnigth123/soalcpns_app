@@ -356,11 +356,11 @@ document.addEventListener('DOMContentLoaded', () => {
     new Chart(ctx, {
         type: 'bar',
         data: {
-            labels: <?= json_encode($trendChart['labels']) ?>,
+            labels: <?= json_encode($trendChart['labels'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
             datasets: [
                 {
                     label: 'TWK',
-                    data: <?= json_encode($trendChart['twk']) ?>,
+                    data: <?= json_encode($trendChart['twk'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                     backgroundColor: '#0d9488',
                     borderRadius: 8,
                     borderSkipped: false,
@@ -369,7 +369,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 },
                 {
                     label: 'TIU',
-                    data: <?= json_encode($trendChart['tiu']) ?>,
+                    data: <?= json_encode($trendChart['tiu'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                     backgroundColor: '#3b82f6',
                     borderRadius: 8,
                     borderSkipped: false,
@@ -378,7 +378,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 },
                 {
                     label: 'TKP',
-                    data: <?= json_encode($trendChart['tkp']) ?>,
+                    data: <?= json_encode($trendChart['tkp'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                     backgroundColor: '#f59e0b',
                     borderRadius: 8,
                     borderSkipped: false,

@@ -104,4 +104,14 @@ class Cookie extends BaseConfig
      * @see https://tools.ietf.org/html/rfc2616#section-2.2
      */
     public bool $raw = false;
+
+    public function __construct()
+    {
+        parent::__construct();
+
+        // Aktifkan cookie Secure secara otomatis saat baseURL memakai HTTPS (tanpa memutus akses localhost HTTP)
+        if (! $this->secure && str_starts_with(strtolower((string) env('app.baseURL', '')), 'https://')) {
+            $this->secure = true;
+        }
+    }
 }

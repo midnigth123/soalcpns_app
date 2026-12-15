@@ -47,22 +47,26 @@ class TryoutPackageController extends BaseController
         $rules = [
             'title'            => 'required|min_length[3]|max_length[180]',
             'package_type'     => 'required|in_list[tryout_akbar,latihan_kategori]',
-            'duration_minutes' => 'required|is_natural_no_zero',
-            'category_id'      => 'permit_empty|is_natural_no_zero',
+            'duration_minutes' => 'required|is_natural_no_zero|less_than_equal_to[600]',
+            'category_id'      => 'permit_empty|is_natural_no_zero|is_not_unique[categories.id]',
         ];
 
         if (! $this->validate($rules)) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
+        $packageType = (string) $this->request->getPost('package_type');
+        $rawCatId    = (int) ($this->request->getPost('category_id') ?? 0);
+        if ($packageType === 'latihan_kategori' && $rawCatId <= 0) {
+            return redirect()->back()->withInput()->with('error', 'Kategori wajib dipilih untuk paket mode Latihan Sub-Materi.');
+        }
+
         helper('text');
         $packageModel = new TryoutPackageModel();
-        $title        = trim((string) $this->request->getPost('title'));
-        $slug         = url_title($title, '-', true) . '-' . time();
-        $packageType  = (string) $this->request->getPost('package_type');
-        $categoryId   = $packageType === 'latihan_kategori'
-            ? ((int) $this->request->getPost('category_id') ?: null)
-            : null;
+        $title        = mb_substr(trim((string) $this->request->getPost('title')), 0, 180);
+        $slugBase     = mb_substr(url_title($title, '-', true), 0, 160);
+        $slug         = ($slugBase !== '' ? $slugBase : 'paket') . '-' . time() . '-' . bin2hex(random_bytes(3));
+        $categoryId   = $packageType === 'latihan_kategori' ? $rawCatId : null;
 
         $packageId = $packageModel->insert([
             'title'            => $title,
@@ -76,6 +80,10 @@ class TryoutPackageController extends BaseController
             'access_level'     => $this->request->getPost('access_level') === 'free' ? 'free' : 'premium',
             'price'            => max(0, (int) ($this->request->getPost('price') ?? 49000)),
         ], true);
+
+        if (! $packageId) {
+            return redirect()->back()->withInput()->with('error', 'Gagal membuat paket try out.');
+        }
 
         return redirect()->to('/admin/packages/' . $packageId . '/questions')
             ->with('success', 'Paket berhasil dibuat. Silakan pilih soal untuk paket ini.');
@@ -93,7 +101,11 @@ class TryoutPackageController extends BaseController
         }
 
         $allQuestions = $questionModel->getWithCategory(
-            $package['package_type'] === 'latihan_kategori' ? (int) $package['category_id'] : null
+            $package['package_type'] === 'latihan_kategori' ? (int) $package['category_id'] : null,
+            null,
+            0,
+            null,
+            true
         );
 
         $assignedRows = $packageQuestionModel
@@ -122,7 +134,12 @@ class TryoutPackageController extends BaseController
             throw PageNotFoundException::forPageNotFound('Paket try out tidak ditemukan.');
         }
 
-        $selectedIds = array_values(array_unique(array_map('intval', (array) $this->request->getPost('question_ids'))));
+        $packedRaw = $this->request->getPost('packed_question_ids');
+        $rawIds    = is_string($packedRaw) && $packedRaw !== ''
+            ? json_decode($packedRaw, true)
+            : $this->request->getPost('question_ids');
+
+        $selectedIds = array_values(array_unique(array_map('intval', is_array($rawIds) ? $rawIds : [])));
         $selectedIds = array_filter($selectedIds, static fn (int $id): bool => $id > 0);
 
         $db  = Database::connect();
@@ -132,48 +149,102 @@ class TryoutPackageController extends BaseController
 
         $packageQuestionModel->where('tryout_package_id', $packageId)->delete();
 
-        $composition = ['TWK' => 0, 'TIU' => 0, 'TKP' => 0];
+        $composition   = ['TWK' => 0, 'TIU' => 0, 'TKP' => 0];
+        $insertedCount = 0;
         if ($selectedIds !== []) {
-            $questions = $questionModel
+            $qBuilder = $questionModel
                 ->select('questions.id, categories.code AS category_code')
                 ->join('categories', 'categories.id = questions.category_id')
-                ->whereIn('questions.id', $selectedIds)
-                ->findAll();
+                ->where('questions.is_active', 1)
+                ->whereIn('questions.id', $selectedIds);
 
-            $order = 1;
+            if (($package['package_type'] ?? '') === 'latihan_kategori' && (int) ($package['category_id'] ?? 0) > 0) {
+                $qBuilder->where('questions.category_id', (int) $package['category_id']);
+            }
+
+            $questions = $qBuilder->orderBy('questions.id', 'ASC')->findAll();
+
+            $order           = 1;
+            $pkgQuestionRows = [];
             foreach ($questions as $q) {
-                $packageQuestionModel->insert([
+                $pkgQuestionRows[] = [
                     'tryout_package_id' => $packageId,
                     'question_id'       => (int) $q['id'],
                     'question_order'    => $order++,
                     'created_at'        => $now,
-                ]);
+                ];
+                $insertedCount++;
                 $code = strtoupper((string) $q['category_code']);
                 if (isset($composition[$code])) {
                     $composition[$code]++;
                 }
             }
+
+            if ($pkgQuestionRows !== []) {
+                $batchOk = $packageQuestionModel->insertBatch($pkgQuestionRows, null, 200);
+                if ($batchOk === false) {
+                    $db->transRollback();
+                    return redirect()->to('/admin/packages')->with('error', 'Gagal menyisipkan daftar soal paket ke database.');
+                }
+            }
         }
 
         $packageModel->update($packageId, [
-            'total_questions'   => count($selectedIds),
+            'total_questions'   => $insertedCount,
             'composition_rules' => json_encode($composition),
         ]);
 
         $db->transComplete();
 
-        return redirect()->to('/admin/packages')->with('success', 'Komposisi soal paket berhasil diperbarui.');
+        if (! $db->transStatus()) {
+            return redirect()->to('/admin/packages')->with('error', 'Gagal memperbarui komposisi soal paket.');
+        }
+
+        return redirect()->to('/admin/packages')->with('success', 'Komposisi soal paket berhasil diperbarui (' . $insertedCount . ' soal aktif).');
     }
 
     public function updatePassingGrades(): RedirectResponse
     {
-        $grades        = (array) $this->request->getPost('passing_grade');
-        $categoryModel = new CategoryModel();
+        $grades = $this->request->getPost('passing_grade');
+        if (! is_array($grades) || $grades === []) {
+            return redirect()->back()->with('error', 'Data ambang batas tidak valid.');
+        }
 
+        $categoryModel = new CategoryModel();
+        $validCatIds   = [];
+        foreach ($categoryModel->findAll() as $cat) {
+            $validCatIds[(int) $cat['id']] = true;
+        }
+
+        $updates = [];
         foreach ($grades as $catId => $value) {
-            $categoryModel->update((int) $catId, [
-                'passing_grade' => max(0, (int) $value),
-            ]);
+            $id = (int) $catId;
+            if ($id <= 0 || ! isset($validCatIds[$id])) {
+                continue;
+            }
+            if (! is_scalar($value) || preg_match('/^\d+$/', trim((string) $value)) !== 1) {
+                return redirect()->back()->withInput()->with('error', 'Nilai ambang batas harus berupa bilangan bulat non-negatif.');
+            }
+            $intVal = (int) trim((string) $value);
+            if ($intVal < 0 || $intVal > 550) {
+                return redirect()->back()->withInput()->with('error', 'Nilai ambang batas harus berada di rentang 0 hingga 550.');
+            }
+            $updates[$id] = $intVal;
+        }
+
+        if ($updates === []) {
+            return redirect()->back()->with('error', 'Tidak ada kategori valid yang diperbarui.');
+        }
+
+        $db = Database::connect();
+        $db->transStart();
+        foreach ($updates as $id => $intVal) {
+            $categoryModel->update($id, ['passing_grade' => $intVal]);
+        }
+        $db->transComplete();
+
+        if (! $db->transStatus()) {
+            return redirect()->back()->with('error', 'Gagal menyimpan pembaruan ambang batas.');
         }
 
         cache()->delete('categories_ordered');
@@ -199,31 +270,90 @@ class TryoutPackageController extends BaseController
             'duration_minutes' => $durationMinutes,
         ];
 
-        $title = trim((string) ($this->request->getPost('title') ?? ''));
-        if ($title !== '') {
+        $postData = (array) $this->request->getPost();
+        if (array_key_exists('title', $postData)) {
+            $title = is_string($postData['title']) ? trim($postData['title']) : '';
             if (mb_strlen($title) < 3 || mb_strlen($title) > 180) {
                 return redirect()->to('/admin/packages')->with('error', 'Judul paket harus 3–180 karakter.');
             }
             $updateData['title']       = $title;
-            $updateData['description'] = trim((string) ($this->request->getPost('description') ?? ''));
+            $updateData['description'] = is_string($postData['description'] ?? null) ? trim($postData['description']) : '';
 
-            $pkgType = (string) ($this->request->getPost('package_type') ?? $package['package_type']);
+            $pkgType = is_string($postData['package_type'] ?? null) ? $postData['package_type'] : $package['package_type'];
             if (in_array($pkgType, ['tryout_akbar', 'latihan_kategori'], true)) {
                 $updateData['package_type'] = $pkgType;
-                $updateData['category_id']  = $pkgType === 'latihan_kategori'
-                    ? ((int) $this->request->getPost('category_id') ?: null)
-                    : null;
+                if ($pkgType === 'latihan_kategori') {
+                    $catId = (int) ($postData['category_id'] ?? 0);
+                    if ($catId <= 0 || (new CategoryModel())->find($catId) === null) {
+                        return redirect()->to('/admin/packages')->with('error', 'Pilih kategori valid untuk mode Latihan Sub-Materi.');
+                    }
+                    $updateData['category_id'] = $catId;
+                } else {
+                    $updateData['category_id'] = null;
+                }
             }
 
-            $access = (string) ($this->request->getPost('access_level') ?? $package['access_level']);
+            $access = is_string($postData['access_level'] ?? null) ? $postData['access_level'] : $package['access_level'];
             if (in_array($access, ['free', 'premium'], true)) {
                 $updateData['access_level'] = $access;
             }
 
-            $updateData['is_active'] = $this->request->getPost('is_active') ? 1 : 0;
+            $updateData['is_active'] = ! empty($postData['is_active']) ? 1 : 0;
         }
 
-        $packageModel->update($packageId, $updateData);
+        $db = Database::connect();
+        $db->transStart();
+
+        $updated = $packageModel->update($packageId, $updateData);
+        if (! $updated) {
+            $db->transRollback();
+            return redirect()->to('/admin/packages')->with('error', 'Gagal memperbarui pengaturan paket.');
+        }
+
+        // Jika mode berubah ke latihan_kategori (atau category_id berubah), bersihkan soal lintas kategori
+        $effectiveType  = (string) ($updateData['package_type'] ?? $package['package_type']);
+        $effectiveCatId = (int) ($updateData['category_id'] ?? $package['category_id'] ?? 0);
+        if ($effectiveType === 'latihan_kategori' && $effectiveCatId > 0) {
+            $packageQuestionModel = new TryoutPackageQuestionModel();
+            $attached             = $packageQuestionModel
+                ->select('tryout_package_questions.id, tryout_package_questions.question_id, questions.category_id, questions.is_active, categories.code AS category_code')
+                ->join('questions', 'questions.id = tryout_package_questions.question_id')
+                ->join('categories', 'categories.id = questions.category_id')
+                ->where('tryout_package_questions.tryout_package_id', $packageId)
+                ->orderBy('tryout_package_questions.question_order', 'ASC')
+                ->findAll();
+
+            $removeIds   = [];
+            $keptActive  = 0;
+            $composition = ['TWK' => 0, 'TIU' => 0, 'TKP' => 0];
+            foreach ($attached as $row) {
+                if ((int) $row['category_id'] !== $effectiveCatId) {
+                    $removeIds[] = (int) $row['id'];
+                    continue;
+                }
+                if ((int) $row['is_active'] === 1) {
+                    $keptActive++;
+                    $code = strtoupper((string) $row['category_code']);
+                    if (isset($composition[$code])) {
+                        $composition[$code]++;
+                    }
+                }
+            }
+
+            if ($removeIds !== []) {
+                $packageQuestionModel->whereIn('id', $removeIds)->delete();
+                $packageModel->update($packageId, [
+                    'total_questions'   => $keptActive,
+                    'composition_rules' => json_encode($composition),
+                ]);
+            }
+        }
+
+        $db->transComplete();
+
+        if (! $db->transStatus()) {
+            return redirect()->to('/admin/packages')->with('error', 'Gagal menyinkronkan perubahan pengaturan paket.');
+        }
 
         return redirect()->to('/admin/packages')
             ->with('success', 'Pengaturan paket "' . ($updateData['title'] ?? $package['title']) . "\" ({$durationMinutes} menit) berhasil diperbarui.");

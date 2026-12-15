@@ -12,6 +12,7 @@ use App\Services\ExamScoringService;
 use CodeIgniter\Exceptions\PageNotFoundException;
 use CodeIgniter\HTTP\RedirectResponse;
 use CodeIgniter\HTTP\ResponseInterface;
+use CodeIgniter\I18n\Time;
 use Throwable;
 
 class ExamController extends BaseController
@@ -73,7 +74,7 @@ class ExamController extends BaseController
                 return redirect()->to('/upgrade')->with('info', 'Akses paket ini memerlukan status Premium aktif.');
             }
         }
-        $questions = $packageQuestionModel->getPackageQuestionsForTaking((int) $attempt['tryout_package_id']);
+        $questions = $packageQuestionModel->getQuestionsForAttemptTaking($attemptId, (int) $attempt['tryout_package_id']);
         $qIds      = array_map(static fn (array $q): int => (int) $q['id'], $questions);
         $options   = $optionModel->getOptionsForTaking($qIds);
         $answers   = $answerModel->getMapByAttempt($attemptId);
@@ -137,7 +138,7 @@ class ExamController extends BaseController
                 'remaining_seconds' => $result['remaining_seconds'],
                 'is_answered'       => $result['is_answered'],
                 'is_doubtful'       => $result['is_doubtful'],
-                'saved_at'          => date('H:i:s'),
+                'saved_at'          => Time::now('Asia/Jakarta')->format('H:i:s'),
                 'csrf_hash'         => csrf_hash(),
             ]);
         } catch (Throwable $e) {
@@ -204,7 +205,8 @@ class ExamController extends BaseController
             throw PageNotFoundException::forPageNotFound('Sesi ujian tidak ditemukan.');
         }
 
-        $reason = $this->request->getPost('reason') === 'expired' ? 'expired' : 'completed';
+        $isServerExpired = $this->examService->getRemainingSeconds($attempt) <= 0;
+        $reason          = ($isServerExpired || $this->request->getPost('reason') === 'expired') ? 'expired' : 'completed';
         $this->examService->finalizeAttempt($attemptId, $reason);
 
         $redirectUrl = site_url('exam/' . $attemptId . '/result');
@@ -250,7 +252,7 @@ class ExamController extends BaseController
                 return redirect()->to('/upgrade')->with('info', 'Akses paket ini memerlukan status Premium aktif.');
             }
         }
-        $questions = $packageQuestionModel->getPackageQuestions((int) $attempt['tryout_package_id']);
+        $questions = $packageQuestionModel->getQuestionsForAttempt($attemptId, (int) $attempt['tryout_package_id']);
         $qIds      = array_map(static fn (array $q): int => (int) $q['id'], $questions);
         $options   = $optionModel->getGroupedByQuestionIds($qIds);
         $answers   = $answerModel->getMapByAttempt($attemptId);

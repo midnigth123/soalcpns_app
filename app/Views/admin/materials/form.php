@@ -25,35 +25,35 @@
                 <div class="col-md-3">
                     <label class="form-label">Urutan</label>
                     <input type="number" name="sort_order" class="form-control" min="1"
-                           value="<?= old('sort_order', $material['sort_order'] ?? 1) ?>" required>
+                           value="<?= esc((string) old('sort_order', $material['sort_order'] ?? 1, false)) ?>" required>
                 </div>
                 <div class="col-md-3">
                     <label class="form-label">Estimasi Baca (Menit)</label>
                     <input type="number" name="estimated_minutes" class="form-control" min="1"
-                           value="<?= old('estimated_minutes', $material['estimated_minutes'] ?? 10) ?>">
+                           value="<?= esc((string) old('estimated_minutes', $material['estimated_minutes'] ?? 10, false)) ?>">
                 </div>
                 <div class="col-md-2">
                     <label class="form-label">Status</label>
                     <select name="status" class="form-select" required>
-                        <option value="published" <?= old('status', $material['status'] ?? 'published') === 'published' ? 'selected' : '' ?>>Published</option>
-                        <option value="draft" <?= old('status', $material['status'] ?? '') === 'draft' ? 'selected' : '' ?>>Draft</option>
+                        <option value="published" <?= old('status', $material['status'] ?? 'published', false) === 'published' ? 'selected' : '' ?>>Published</option>
+                        <option value="draft" <?= old('status', $material['status'] ?? '', false) === 'draft' ? 'selected' : '' ?>>Draft</option>
                     </select>
                 </div>
                 <div class="col-12">
                     <label class="form-label">Judul Materi</label>
-                    <input type="text" name="title" class="form-control" value="<?= old('title', $material['title'] ?? '') ?>" required>
+                    <input type="text" name="title" class="form-control" value="<?= esc((string) old('title', $material['title'] ?? '', false)) ?>" required>
                 </div>
                 <div class="col-12">
                     <label class="form-label">Ringkasan Konsep / Rumus Singkat</label>
-                    <textarea name="summary" rows="2" class="form-control"><?= old('summary', $material['summary'] ?? '') ?></textarea>
+                    <textarea name="summary" rows="2" class="form-control"><?= esc((string) old('summary', $material['summary'] ?? '', false)) ?></textarea>
                 </div>
                 <div class="col-12">
                     <label class="form-label">Poin Penting (1 poin per baris)</label>
-                    <textarea name="key_points_text" rows="3" class="form-control"><?= old('key_points_text', $material['key_points_text'] ?? '') ?></textarea>
+                    <textarea name="key_points_text" rows="3" class="form-control"><?= esc((string) old('key_points_text', $material['key_points_text'] ?? '', false)) ?></textarea>
                 </div>
                 <div class="col-12">
                     <label class="form-label">Konten Materi (Teks / HTML aman)</label>
-                    <textarea name="content" rows="8" class="form-control" required><?= old('content', $material['content'] ?? '') ?></textarea>
+                    <textarea name="content" rows="8" class="form-control" required><?= esc((string) old('content', $material['content'] ?? '', false)) ?></textarea>
                 </div>
                 <div class="col-12">
                     <label class="form-label">Lampiran Modul PDF (Opsional, maks 5 MB)</label>

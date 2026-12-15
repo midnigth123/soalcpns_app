@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use CodeIgniter\I18n\Time;
 use CodeIgniter\Model;
 
 class UserModel extends Model
@@ -44,11 +43,7 @@ class UserModel extends Model
             return false;
         }
 
-        if (! empty($user['premium_until'])) {
-            $until = Time::parse((string) $user['premium_until'], 'Asia/Jakarta')->getTimestamp();
-            return $until >= Time::now('Asia/Jakarta')->getTimestamp();
-        }
-
+        // Langganan Premium bersifat Lifetime (sekali bayar, aktif selamanya)
         return true;
     }
 }

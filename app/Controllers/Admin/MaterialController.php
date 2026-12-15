@@ -34,27 +34,21 @@ class MaterialController extends BaseController
 
     public function store(): RedirectResponse
     {
-        $rules = [
-            'category_id'       => 'required|is_natural_no_zero',
-            'title'             => 'required|min_length[3]|max_length[200]',
-            'summary'           => 'permit_empty|max_length[2000]',
-            'content'           => 'required|min_length[10]',
-            'estimated_minutes' => 'permit_empty|is_natural_no_zero',
-            'sort_order'        => 'required|is_natural_no_zero',
-            'status'            => 'required|in_list[draft,published]',
-            'pdf_file'          => 'permit_empty|uploaded[pdf_file]|ext_in[pdf_file,pdf]|max_size[pdf_file,5120]',
-        ];
-
-        if (! $this->validate($rules)) {
+        if (! $this->validate($this->materialRules())) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
         $materialModel = new MaterialModel();
         $title         = trim((string) $this->request->getPost('title'));
         $slug          = $this->generateUniqueSlug($materialModel, $title);
-        $pdfPath       = $this->handlePdfUpload();
 
-        $materialModel->insert([
+        try {
+            $pdfPath = $this->handlePdfUpload();
+        } catch (\RuntimeException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
+
+        $insertedId = $materialModel->insert([
             'category_id'       => (int) $this->request->getPost('category_id'),
             'title'             => $title,
             'slug'              => $slug,
@@ -65,7 +59,14 @@ class MaterialController extends BaseController
             'estimated_minutes' => max(1, (int) ($this->request->getPost('estimated_minutes') ?: 10)),
             'sort_order'        => (int) $this->request->getPost('sort_order'),
             'status'            => (string) $this->request->getPost('status'),
-        ]);
+        ], true);
+
+        if (! $insertedId) {
+            if ($pdfPath !== null) {
+                $this->removeMaterialPdfFile($pdfPath);
+            }
+            return redirect()->back()->withInput()->with('error', 'Gagal menambahkan materi belajar.');
+        }
 
         return redirect()->to('/admin/materials')->with('success', 'Materi belajar berhasil ditambahkan.');
     }
@@ -100,18 +101,7 @@ class MaterialController extends BaseController
             throw PageNotFoundException::forPageNotFound('Materi tidak ditemukan.');
         }
 
-        $rules = [
-            'category_id'       => 'required|is_natural_no_zero',
-            'title'             => 'required|min_length[3]|max_length[200]',
-            'summary'           => 'permit_empty|max_length[2000]',
-            'content'           => 'required|min_length[10]',
-            'estimated_minutes' => 'permit_empty|is_natural_no_zero',
-            'sort_order'        => 'required|is_natural_no_zero',
-            'status'            => 'required|in_list[draft,published]',
-            'pdf_file'          => 'permit_empty|uploaded[pdf_file]|ext_in[pdf_file,pdf]|max_size[pdf_file,5120]',
-        ];
-
-        if (! $this->validate($rules)) {
+        if (! $this->validate($this->materialRules())) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
@@ -120,10 +110,15 @@ class MaterialController extends BaseController
             ? $this->generateUniqueSlug($materialModel, $title, $id)
             : $material['slug'];
 
-        $newPdf  = $this->handlePdfUpload();
-        $pdfPath = $newPdf ?? ($material['pdf_path'] ?? null);
+        try {
+            $newPdf = $this->handlePdfUpload();
+        } catch (\RuntimeException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
+        $oldPdf  = $material['pdf_path'] ?? null;
+        $pdfPath = $newPdf ?? $oldPdf;
 
-        $materialModel->update($id, [
+        $updated = $materialModel->update($id, [
             'category_id'       => (int) $this->request->getPost('category_id'),
             'title'             => $title,
             'slug'              => $slug,
@@ -136,15 +131,50 @@ class MaterialController extends BaseController
             'status'            => (string) $this->request->getPost('status'),
         ]);
 
+        if (! $updated) {
+            if ($newPdf !== null) {
+                $this->removeMaterialPdfFile($newPdf);
+            }
+            return redirect()->back()->withInput()->with('error', 'Gagal memperbarui materi belajar.');
+        }
+
+        if ($newPdf !== null && ! empty($oldPdf) && basename((string) $oldPdf) !== basename($newPdf)) {
+            $this->removeMaterialPdfFile((string) $oldPdf);
+        }
+
         return redirect()->to('/admin/materials')->with('success', 'Materi belajar berhasil diperbarui.');
     }
 
     public function delete(int $id): RedirectResponse
     {
         $materialModel = new MaterialModel();
-        $materialModel->delete($id);
+        $material      = $materialModel->find($id);
+
+        if ($material === null) {
+            return redirect()->to('/admin/materials')->with('error', 'Materi belajar tidak ditemukan.');
+        }
+
+        if (! $materialModel->delete($id)) {
+            return redirect()->to('/admin/materials')->with('error', 'Gagal menghapus materi belajar.');
+        }
+
+        if (! empty($material['pdf_path'])) {
+            $this->removeMaterialPdfFile((string) $material['pdf_path']);
+        }
 
         return redirect()->to('/admin/materials')->with('success', 'Materi belajar berhasil dihapus.');
+    }
+
+    private function removeMaterialPdfFile(string $filename): void
+    {
+        $safeName = basename($filename);
+        if ($safeName === '') {
+            return;
+        }
+        $fullPath = WRITEPATH . 'uploads/materials/' . $safeName;
+        if (is_file($fullPath)) {
+            @unlink($fullPath);
+        }
     }
 
     private function parseKeyPoints(string $raw): string
@@ -156,7 +186,64 @@ class MaterialController extends BaseController
 
     private function sanitizeHtml(string $html): string
     {
-        return strip_tags($html, '<p><br><b><strong><i><em><u><ul><ol><li><h3><h4><h5><h6><code><pre><blockquote><table><thead><tbody><tr><th><td>');
+        $stripped = strip_tags($html, '<p><br><b><strong><i><em><u><ul><ol><li><h3><h4><h5><h6><code><pre><blockquote><table><thead><tbody><tr><th><td>');
+        if ($stripped === '' || ! class_exists(\DOMDocument::class)) {
+            return $stripped;
+        }
+
+        $prev = libxml_use_internal_errors(true);
+        $dom  = new \DOMDocument('1.0', 'UTF-8');
+        $dom->loadHTML('<?xml encoding="UTF-8"><div id="__sanitize_root">' . $stripped . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+
+        $allowedAttrs = [
+            'td' => ['colspan', 'rowspan'],
+            'th' => ['colspan', 'rowspan'],
+        ];
+
+        $root = $dom->getElementById('__sanitize_root');
+        if ($root === null) {
+            return strip_tags($stripped);
+        }
+
+        foreach ($root->getElementsByTagName('*') as $node) {
+            if (! $node instanceof \DOMElement || ! $node->hasAttributes()) {
+                continue;
+            }
+            $tag   = strtolower($node->tagName);
+            $keep  = $allowedAttrs[$tag] ?? [];
+            $names = [];
+            foreach ($node->attributes as $attr) {
+                $names[] = $attr->name;
+            }
+            foreach ($names as $attrName) {
+                if (! in_array(strtolower($attrName), $keep, true)) {
+                    $node->removeAttribute($attrName);
+                }
+            }
+        }
+
+        $clean = '';
+        foreach ($root->childNodes as $child) {
+            $clean .= $dom->saveHTML($child);
+        }
+
+        return $clean;
+    }
+
+    private function materialRules(): array
+    {
+        return [
+            'category_id'       => 'required|is_natural_no_zero|is_not_unique[categories.id]',
+            'title'             => 'required|min_length[3]|max_length[200]',
+            'summary'           => 'permit_empty|max_length[2000]',
+            'content'           => 'required|min_length[10]',
+            'estimated_minutes' => 'permit_empty|is_natural_no_zero',
+            'sort_order'        => 'required|is_natural_no_zero',
+            'status'            => 'required|in_list[draft,published]',
+            'pdf_file'          => 'permit_empty|uploaded[pdf_file]|ext_in[pdf_file,pdf]|mime_in[pdf_file,application/pdf]|max_size[pdf_file,5120]',
+        ];
     }
 
     private function handlePdfUpload(): ?string
@@ -172,7 +259,9 @@ class MaterialController extends BaseController
         }
 
         $newName = $file->getRandomName();
-        $file->move($uploadDir, $newName);
+        if (! $file->move($uploadDir, $newName)) {
+            throw new \RuntimeException('Gagal menyimpan file PDF materi ke server.');
+        }
 
         return $newName;
     }

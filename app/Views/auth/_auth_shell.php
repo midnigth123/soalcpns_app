@@ -159,13 +159,18 @@ $flashErrors  = session()->getFlashdata('errors');
                                 <span class="input-group-text bg-light border-end-0 text-muted"><i class="bi bi-envelope"></i></span>
                                 <input type="email" name="email" id="loginEmail" class="form-control border-start-0 ps-0"
                                        placeholder="nama@email.com"
-                                       value="<?= $initialMode === 'login' ? esc(old('email') ?? '') : '' ?>"
+                                       value="<?= $initialMode === 'login' ? esc((string) old('email', '', false)) : '' ?>"
                                        required <?= $initialMode === 'login' ? 'autofocus' : '' ?>>
                             </div>
                         </div>
 
-                        <div class="mb-4">
-                            <label class="form-label small fw-semibold text-secondary">Kata Sandi</label>
+                        <div class="mb-3">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <label class="form-label small fw-semibold text-secondary mb-0">Kata Sandi</label>
+                                <a class="small text-primary text-decoration-none" href="<?= site_url('forgot-password') ?>">
+                                    Lupa kata sandi?
+                                </a>
+                            </div>
                             <div class="input-group">
                                 <span class="input-group-text bg-light border-end-0 text-muted"><i class="bi bi-lock"></i></span>
                                 <input type="password" name="password" id="loginPassword" class="form-control border-start-0 border-end-0 ps-0"
@@ -222,7 +227,7 @@ $flashErrors  = session()->getFlashdata('errors');
                                 <span class="input-group-text bg-light border-end-0 text-muted"><i class="bi bi-person"></i></span>
                                 <input type="text" name="name" id="registerName" class="form-control border-start-0 ps-0"
                                        placeholder="Contoh: Budi Santoso"
-                                       value="<?= $initialMode === 'register' ? esc(old('name') ?? '') : '' ?>"
+                                       value="<?= $initialMode === 'register' ? esc((string) old('name', '', false)) : '' ?>"
                                        required <?= $initialMode === 'register' ? 'autofocus' : '' ?>>
                             </div>
                         </div>
@@ -233,7 +238,7 @@ $flashErrors  = session()->getFlashdata('errors');
                                 <span class="input-group-text bg-light border-end-0 text-muted"><i class="bi bi-envelope"></i></span>
                                 <input type="email" name="email" id="registerEmail" class="form-control border-start-0 ps-0"
                                        placeholder="nama@email.com"
-                                       value="<?= $initialMode === 'register' ? esc(old('email') ?? '') : '' ?>"
+                                       value="<?= $initialMode === 'register' ? esc((string) old('email', '', false)) : '' ?>"
                                        required>
                             </div>
                         </div>

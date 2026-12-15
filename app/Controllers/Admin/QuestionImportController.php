@@ -18,6 +18,7 @@ class QuestionImportController extends BaseController
 {
     public function index(): string
     {
+        $this->cleanupStaleImportFiles(WRITEPATH . 'uploads/imports');
         $categoryModel = new CategoryModel();
 
         return view('admin/questions/import', [
@@ -39,9 +40,14 @@ class QuestionImportController extends BaseController
         $fileMeta      = ['category' => null, 'sub_category' => '', 'title' => ''];
 
         if ($pdfFile !== null && $pdfFile->isValid() && ! $pdfFile->hasMoved()) {
-            $ext = strtolower($pdfFile->getClientExtension());
-            if ($ext !== 'pdf') {
-                return redirect()->back()->with('error', 'File harus berformat .pdf.');
+            $ext  = strtolower($pdfFile->getClientExtension());
+            $mime = strtolower((string) $pdfFile->getMimeType());
+            if ($ext !== 'pdf' || ! in_array($mime, ['application/pdf', 'application/x-pdf'], true)) {
+                return redirect()->back()->with('error', 'File harus berupa dokumen PDF yang valid.');
+            }
+
+            if ((int) $pdfFile->getSize() > 16 * 1024 * 1024) {
+                return redirect()->back()->with('error', 'Ukuran file PDF maksimal 16 MB.');
             }
 
             if (! class_exists(\Smalot\PdfParser\Parser::class)) {
@@ -56,7 +62,8 @@ class QuestionImportController extends BaseController
             try {
                 $rawText = $parserService->extractTextFromPdf($pdfFile->getTempName());
             } catch (Throwable $e) {
-                return redirect()->back()->with('error', 'Gagal membaca PDF: ' . $e->getMessage());
+                log_message('error', 'PDF import parse failed: {msg}', ['msg' => $e->getMessage()]);
+                return redirect()->back()->with('error', 'Gagal membaca isi file PDF. Pastikan PDF tidak rusak atau terproteksi kata sandi.');
             }
         }
 
@@ -113,6 +120,7 @@ class QuestionImportController extends BaseController
         if (! is_dir($importDir)) {
             mkdir($importDir, 0775, true);
         }
+        $this->cleanupStaleImportFiles($importDir);
 
         $token    = bin2hex(random_bytes(16));
         $jsonPath = $importDir . '/' . $token . '.json';
@@ -130,15 +138,17 @@ class QuestionImportController extends BaseController
 
     public function commit(): RedirectResponse
     {
-        $token = preg_replace('/[^a-f0-9]/', '', (string) $this->request->getPost('import_token'));
-        $path  = WRITEPATH . 'uploads/imports/' . $token . '.json';
+        $token    = preg_replace('/[^a-f0-9]/', '', (string) $this->request->getPost('import_token'));
+        $path     = WRITEPATH . 'uploads/imports/' . $token . '.json';
+        $lockPath = $path . '.lock';
 
-        if ($token === '' || ! is_file($path)) {
-            return redirect()->to('/admin/questions/import')->with('error', 'Sesi preview import sudah kedaluwarsa. Silakan unggah ulang PDF.');
+        if ($token === '' || ! is_file($path) || ! @rename($path, $lockPath)) {
+            return redirect()->to('/admin/questions/import')->with('error', 'Sesi preview import sudah diproses atau kedaluwarsa. Silakan unggah ulang PDF.');
         }
 
-        $payload = json_decode((string) file_get_contents($path), true);
+        $payload = json_decode((string) file_get_contents($lockPath), true);
         if (! is_array($payload) || empty($payload['questions'])) {
+            @unlink($lockPath);
             return redirect()->to('/admin/questions/import')->with('error', 'Data soal preview tidak valid.');
         }
 
@@ -148,15 +158,28 @@ class QuestionImportController extends BaseController
             $catMap[strtoupper((string) $cat['code'])] = (int) $cat['id'];
         }
 
-        $selectedIndices     = array_map('intval', (array) $this->request->getPost('include'));
-        $overrides           = (array) $this->request->getPost('items');
+        $packedRaw = $this->request->getPost('packed_items_json');
+        $packed    = is_string($packedRaw) && $packedRaw !== '' ? json_decode($packedRaw, true) : null;
+
+        if (is_array($packed) && isset($packed['include']) && is_array($packed['include'])) {
+            $rawInclude   = $packed['include'];
+            $rawOverrides = is_array($packed['items'] ?? null) ? $packed['items'] : [];
+        } else {
+            $rawInclude   = $this->request->getPost('include');
+            $rawOverrides = $this->request->getPost('items');
+        }
+
+        $selectedIndices     = array_values(array_unique(array_map('intval', is_array($rawInclude) ? $rawInclude : [])));
+        $overrides           = is_array($rawOverrides) ? $rawOverrides : [];
         $tkpOtherWeight      = max(0, min(4, (int) ($this->request->getPost('tkp_other_weight') ?? 3)));
         $defaultQuestionType = $this->request->getPost('default_question_type') === 'tryout' ? 'tryout' : 'practice';
-        $packageMode         = (string) ($this->request->getPost('package_mode') ?? 'auto_split');
-        $packageTitle        = trim((string) ($this->request->getPost('package_title') ?? 'Paket Import PDF'));
-        $durationMinutes     = max(1, (int) ($this->request->getPost('duration_minutes') ?: 100));
+        $packageMode         = is_string($this->request->getPost('package_mode')) ? $this->request->getPost('package_mode') : 'auto_split';
+        $rawTitle            = is_string($this->request->getPost('package_title')) ? $this->request->getPost('package_title') : 'Paket Import PDF';
+        $packageTitle        = mb_substr(trim($rawTitle) !== '' ? trim($rawTitle) : 'Paket Import PDF', 0, 180);
+        $durationMinutes     = max(1, min(600, (int) ($this->request->getPost('duration_minutes') ?: 100)));
 
         if ($selectedIndices === []) {
+            @rename($lockPath, $path);
             return redirect()->to('/admin/questions/import')->with('error', 'Tidak ada soal yang dipilih untuk disimpan.');
         }
 
@@ -168,6 +191,7 @@ class QuestionImportController extends BaseController
         $importedIds         = [];
         $tryoutIds           = [];
         $practiceIds         = [];
+        $optionBatchRows     = [];
         $tryoutComposition   = ['TWK' => 0, 'TIU' => 0, 'TKP' => 0];
         $practiceComposition = ['TWK' => 0, 'TIU' => 0, 'TKP' => 0];
         $composition         = ['TWK' => 0, 'TIU' => 0, 'TKP' => 0];
@@ -176,19 +200,21 @@ class QuestionImportController extends BaseController
 
         foreach ($selectedIndices as $idx) {
             $item = $payload['questions'][$idx] ?? null;
-            if ($item === null) {
+            if (! is_array($item)) {
                 continue;
             }
 
-            $ov           = $overrides[$idx] ?? [];
-            $catCode      = strtoupper((string) ($ov['category_code'] ?? $item['category_code']));
+            $ov           = is_array($overrides[$idx] ?? null) ? $overrides[$idx] : [];
+            $catCode      = strtoupper(is_scalar($ov['category_code'] ?? null) ? (string) $ov['category_code'] : (string) $item['category_code']);
             $categoryId   = $catMap[$catCode] ?? reset($catMap);
-            $subCategory  = trim((string) ($ov['sub_category'] ?? $item['sub_category'] ?? ''));
+            $rawSubCat    = is_scalar($ov['sub_category'] ?? null) ? (string) $ov['sub_category'] : (string) ($item['sub_category'] ?? '');
+            $subCategory  = mb_substr(trim($rawSubCat), 0, 100);
             $scoringType  = $catCode === 'TKP' ? 'scale' : 'fixed';
-            $correctOpt   = strtoupper((string) ($ov['correct_option'] ?? $item['correct_option']));
-            $qText        = trim((string) ($ov['question_text'] ?? $item['question_text']));
-            $explanation  = trim((string) ($ov['explanation'] ?? $item['explanation']));
-            $rawQType     = strtolower(trim((string) ($ov['question_type'] ?? $item['question_type'] ?? $defaultQuestionType)));
+            $rawCorrect   = is_scalar($ov['correct_option'] ?? null) ? (string) $ov['correct_option'] : (string) ($item['correct_option'] ?? '');
+            $correctOpt   = strtoupper(trim($rawCorrect));
+            $qText        = trim(is_scalar($ov['question_text'] ?? null) ? (string) $ov['question_text'] : (string) ($item['question_text'] ?? ''));
+            $explanation  = trim(is_scalar($ov['explanation'] ?? null) ? (string) $ov['explanation'] : (string) ($item['explanation'] ?? ''));
+            $rawQType     = strtolower(trim(is_scalar($ov['question_type'] ?? null) ? (string) $ov['question_type'] : (string) ($item['question_type'] ?? $defaultQuestionType)));
             $questionType = in_array($rawQType, ['tryout', 'practice'], true) ? $rawQType : $defaultQuestionType;
 
             if ($packageMode === 'combined') {
@@ -199,7 +225,7 @@ class QuestionImportController extends BaseController
                 continue;
             }
 
-            $difficulty  = in_array($item['difficulty'] ?? 'medium', ['easy', 'medium', 'hard'], true) ? $item['difficulty'] : 'medium';
+            $difficulty = in_array($item['difficulty'] ?? 'medium', ['easy', 'medium', 'hard'], true) ? $item['difficulty'] : 'medium';
 
             $questionId = $questionModel->insert([
                 'category_id'   => $categoryId,
@@ -214,6 +240,12 @@ class QuestionImportController extends BaseController
                 'is_active'     => 1,
             ], true);
 
+            if (! $questionId) {
+                $db->transRollback();
+                @rename($lockPath, $path);
+                return redirect()->to('/admin/questions/import')->with('error', 'Gagal menyimpan salah satu soal ke database. Seluruh proses impor dibatalkan.');
+            }
+
             foreach (['A', 'B', 'C', 'D', 'E'] as $label) {
                 $optText   = trim((string) ($item['options'][$label] ?? ''));
                 $isCorrect = ($correctOpt === $label) ? 1 : 0;
@@ -224,13 +256,13 @@ class QuestionImportController extends BaseController
                     $weight = $isCorrect === 1 ? 5 : 0;
                 }
 
-                $optionModel->insert([
+                $optionBatchRows[] = [
                     'question_id'  => $questionId,
                     'option_label' => $label,
                     'option_text'  => $optText !== '' ? $optText : "Opsi {$label}",
                     'score_weight' => $weight,
                     'is_correct'   => $isCorrect,
-                ]);
+                ];
             }
 
             $importedIds[] = (int) $questionId;
@@ -251,9 +283,13 @@ class QuestionImportController extends BaseController
             }
         }
 
-        $createdPackages = [];
-        $accessLevel     = $this->request->getPost('access_level') === 'free' ? 'free' : 'premium';
-        $targetTryoutIds = $packageMode === 'combined' ? $importedIds : $tryoutIds;
+        if ($optionBatchRows !== []) {
+            $optionModel->insertBatch($optionBatchRows, null, 200);
+        }
+
+        $createdPackages  = [];
+        $accessLevel      = $this->request->getPost('access_level') === 'free' ? 'free' : 'premium';
+        $targetTryoutIds  = $packageMode === 'combined' ? $importedIds : $tryoutIds;
         $targetTryoutComp = $packageMode === 'combined' ? $composition : $tryoutComposition;
 
         if (in_array($packageMode, ['auto_split', 'combined'], true) && ($targetTryoutIds !== [] || ($packageMode === 'auto_split' && $practiceIds !== []))) {
@@ -263,9 +299,10 @@ class QuestionImportController extends BaseController
 
             // 1. Paket Try Out CAT SKD (/tryout)
             if ($targetTryoutIds !== []) {
-                $pkgId = $packageModel->insert([
+                $slugBase = mb_substr(url_title($packageTitle, '-', true), 0, 160);
+                $pkgId    = $packageModel->insert([
                     'title'             => $packageTitle,
-                    'slug'              => url_title($packageTitle, '-', true) . '-' . time(),
+                    'slug'              => ($slugBase !== '' ? $slugBase : 'paket') . '-' . time() . '-' . bin2hex(random_bytes(3)),
                     'description'       => 'Paket Try Out SKD lengkap hasil import PDF (' . count($targetTryoutIds) . ' soal).',
                     'package_type'      => 'tryout_akbar',
                     'category_id'       => null,
@@ -278,14 +315,13 @@ class QuestionImportController extends BaseController
                     'price'             => 49000,
                 ], true);
 
-                foreach ($targetTryoutIds as $orderIdx => $qId) {
-                    $packageQuestionModel->insert([
-                        'tryout_package_id' => $pkgId,
-                        'question_id'       => $qId,
-                        'question_order'    => $orderIdx + 1,
-                        'created_at'        => $now,
-                    ]);
+                if (! $pkgId) {
+                    $db->transRollback();
+                    @rename($lockPath, $path);
+                    return redirect()->to('/admin/questions/import')->with('error', 'Gagal membuat paket Try Out hasil impor. Seluruh proses dibatalkan.');
                 }
+
+                $this->insertPackageQuestionBatch($packageQuestionModel, (int) $pkgId, $targetTryoutIds, $now);
                 $createdPackages[] = $packageTitle . ' (Try Out)';
             }
 
@@ -296,10 +332,13 @@ class QuestionImportController extends BaseController
                 $dominantCatCode = (string) array_key_first($compCopy);
                 $dominantCatId   = $catMap[$dominantCatCode] ?? null;
 
-                $practiceTitle = $targetTryoutIds !== [] ? ($packageTitle . ' - Latihan') : $packageTitle;
+                $practiceTitle = $targetTryoutIds !== []
+                    ? mb_substr(mb_substr($packageTitle, 0, 170) . ' - Latihan', 0, 180)
+                    : $packageTitle;
+                $pracSlugBase  = mb_substr(url_title($practiceTitle, '-', true), 0, 160);
                 $pracPkgId     = $packageModel->insert([
                     'title'             => $practiceTitle,
-                    'slug'              => url_title($practiceTitle, '-', true) . '-' . time() . '-latihan',
+                    'slug'              => ($pracSlugBase !== '' ? $pracSlugBase : 'latihan') . '-' . time() . '-' . bin2hex(random_bytes(3)),
                     'description'       => 'Paket latihan khusus ' . $dominantCatCode . ' hasil import PDF (' . count($practiceIds) . ' soal).',
                     'package_type'      => 'latihan_kategori',
                     'category_id'       => $dominantCatId,
@@ -312,24 +351,25 @@ class QuestionImportController extends BaseController
                     'price'             => 25000,
                 ], true);
 
-                foreach ($practiceIds as $orderIdx => $qId) {
-                    $packageQuestionModel->insert([
-                        'tryout_package_id' => $pracPkgId,
-                        'question_id'       => $qId,
-                        'question_order'    => $orderIdx + 1,
-                        'created_at'        => $now,
-                    ]);
+                if (! $pracPkgId) {
+                    $db->transRollback();
+                    @rename($lockPath, $path);
+                    return redirect()->to('/admin/questions/import')->with('error', 'Gagal membuat paket Latihan hasil impor. Seluruh proses dibatalkan.');
                 }
+
+                $this->insertPackageQuestionBatch($packageQuestionModel, (int) $pracPkgId, $practiceIds, $now);
                 $createdPackages[] = $practiceTitle . ' (Latihan)';
             }
         }
 
         $db->transComplete();
-        @unlink($path);
 
         if (! $db->transStatus()) {
+            @rename($lockPath, $path);
             return redirect()->to('/admin/questions/import')->with('error', 'Gagal menyimpan soal hasil import ke database.');
         }
+
+        @unlink($lockPath);
 
         $tryoutCount   = count($tryoutIds);
         $practiceCount = count($practiceIds);
@@ -341,5 +381,55 @@ class QuestionImportController extends BaseController
         }
 
         return redirect()->to('/admin/questions?question_type=practice')->with('success', $msg . '.');
+    }
+
+    /**
+     * Sisipkan relasi soal-paket secara batch untuk menghindari N+1 query saat import PDF besar.
+     *
+     * @param list<int> $questionIds
+     */
+    private function insertPackageQuestionBatch(
+        TryoutPackageQuestionModel $packageQuestionModel,
+        int $packageId,
+        array $questionIds,
+        string $timestamp
+    ): void {
+        if ($packageId <= 0 || $questionIds === []) {
+            return;
+        }
+
+        $rows = [];
+        foreach ($questionIds as $orderIdx => $qId) {
+            $rows[] = [
+                'tryout_package_id' => $packageId,
+                'question_id'       => $qId,
+                'question_order'    => $orderIdx + 1,
+                'created_at'        => $timestamp,
+            ];
+        }
+
+        $packageQuestionModel->insertBatch($rows, null, 200);
+    }
+
+    /**
+     * Hapus file preview import yatiman yang lebih tua dari 24 jam agar disk tidak menumpuk.
+     */
+    private function cleanupStaleImportFiles(string $dir): void
+    {
+        if (! is_dir($dir)) {
+            return;
+        }
+
+        $cutoff = time() - 86400;
+        $files  = glob($dir . '/*.json*');
+        if (! is_array($files)) {
+            return;
+        }
+
+        foreach ($files as $file) {
+            if (is_file($file) && (@filemtime($file) ?: time()) < $cutoff) {
+                @unlink($file);
+            }
+        }
     }
 }

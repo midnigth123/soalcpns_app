@@ -26,7 +26,7 @@ class PaymentWebhookController extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['status' => 'invalid_signature']);
         }
 
-        $orderCode  = trim((string) ($payload['order_id'] ?? ''));
+        $orderCode  = is_scalar($payload['order_id'] ?? null) ? trim((string) $payload['order_id']) : '';
         $orderModel = new PaymentOrderModel();
         $order      = $orderModel->where('order_code', $orderCode)->first();
 
@@ -43,9 +43,14 @@ class PaymentWebhookController extends BaseController
                 'new_status' => $newStatus,
             ]);
         } catch (Throwable $e) {
+            log_message('error', 'Midtrans webhook sync failed for {order}: {msg}', [
+                'order' => $orderCode,
+                'msg'   => $e->getMessage(),
+            ]);
+
             return $this->response->setStatusCode(422)->setJSON([
                 'status'  => 'error',
-                'message' => $e->getMessage(),
+                'message' => 'Gagal memproses notifikasi pembayaran.',
             ]);
         }
     }

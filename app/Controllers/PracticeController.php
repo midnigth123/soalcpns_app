@@ -138,6 +138,14 @@ class PracticeController extends BaseController
             ]);
         }
 
+        if ((int) ($question['is_active'] ?? 0) !== 1 || ($question['question_type'] ?? '') !== 'practice') {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Soal ini hanya tersedia pada simulasi ujian CAT dan tidak dapat diperiksa melalui endpoint latihan.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
         if (! $userModel->hasPremiumAccess($userId)) {
             $cat = $categoryModel->find((int) $question['category_id']);
             if ($cat === null || strtoupper((string) $cat['code']) !== 'TIU') {

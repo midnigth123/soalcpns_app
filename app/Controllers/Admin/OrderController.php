@@ -18,11 +18,14 @@ class OrderController extends BaseController
     {
         $orderModel  = new PaymentOrderModel();
         $settingsSvc = new PaymentSettingsService();
+        $search      = trim((string) ($this->request->getGet('q') ?? ''));
 
         return view('admin/orders/index', [
-            'title'    => 'Verifikasi Pembayaran & Akses Premium',
-            'orders'   => $orderModel->getAllWithUser(),
-            'settings' => $settingsSvc->getSettings(),
+            'title'       => 'Verifikasi Pembayaran & Akses Premium',
+            'orders'      => $orderModel->getPaginatedWithUser($search !== '' ? $search : null, 50),
+            'ordersPager' => $orderModel->pager,
+            'orderSearch' => $search,
+            'settings'    => $settingsSvc->getSettings(),
         ]);
     }
 
@@ -38,30 +41,36 @@ class OrderController extends BaseController
             'ewallet_channels'     => 'permit_empty|max_length[120]',
             'bank_info'            => 'permit_empty|max_length[300]',
             'external_payment_url' => 'permit_empty|valid_url_strict|max_length[255]',
-            'qris_file'            => 'permit_empty|uploaded[qris_file]|ext_in[qris_file,jpg,jpeg,png,webp]|max_size[qris_file,4096]',
+            'qris_file'            => 'permit_empty|uploaded[qris_file]|ext_in[qris_file,jpg,jpeg,png,webp]|mime_in[qris_file,image/jpeg,image/jpg,image/png,image/webp]|max_size[qris_file,4096]',
         ];
 
         if (! $this->validate($rules)) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
-        $settingsSvc = new PaymentSettingsService();
-        $current     = $settingsSvc->getSettings();
-        $qrisName    = $current['qris_image'] ?? null;
+        $settingsSvc     = new PaymentSettingsService();
+        $current         = $settingsSvc->getSettings();
+        $oldQris         = $current['qris_image'] ?? null;
+        $qrisName        = $oldQris;
+        $newQrisUploaded = false;
+        $uploadDir       = WRITEPATH . 'uploads/payments';
 
         $file = $this->request->getFile('qris_file');
         if ($file !== null && $file->isValid() && ! $file->hasMoved()) {
-            $uploadDir = WRITEPATH . 'uploads/payments';
             if (! is_dir($uploadDir)) {
                 mkdir($uploadDir, 0775, true);
             }
-            $qrisName = 'qris_' . $file->getRandomName();
-            $file->move($uploadDir, $qrisName);
+            $newQrisName = 'qris_' . $file->getRandomName();
+            if (! $file->move($uploadDir, $newQrisName)) {
+                return redirect()->back()->withInput()->with('error', 'Gagal mengunggah gambar QRIS.');
+            }
+            $qrisName        = $newQrisName;
+            $newQrisUploaded = true;
         }
 
         $serverKeyInput = trim((string) ($this->request->getPost('midtrans_server_key') ?? ''));
 
-        $settingsSvc->saveSettings([
+        $saved = $settingsSvc->saveSettings([
             'gateway_mode'           => (string) $this->request->getPost('gateway_mode'),
             'midtrans_is_production' => $this->request->getPost('midtrans_is_production') ? true : false,
             'midtrans_client_key'    => trim((string) ($this->request->getPost('midtrans_client_key') ?? '')),
@@ -75,6 +84,23 @@ class OrderController extends BaseController
             'qris_image'             => $qrisName,
         ]);
 
+        if (! $saved) {
+            if ($newQrisUploaded && is_string($qrisName)) {
+                $failedPath = $uploadDir . '/' . basename($qrisName);
+                if (is_file($failedPath)) {
+                    @unlink($failedPath);
+                }
+            }
+            return redirect()->back()->withInput()->with('error', 'Gagal menyimpan pengaturan pembayaran ke penyimpanan server.');
+        }
+
+        if ($newQrisUploaded && ! empty($oldQris) && basename((string) $oldQris) !== basename((string) $qrisName)) {
+            $oldPath = $uploadDir . '/' . basename((string) $oldQris);
+            if (is_file($oldPath)) {
+                @unlink($oldPath);
+            }
+        }
+
         return redirect()->to('/admin/orders')->with('success', 'Pengaturan Payment Gateway & metode pembayaran berhasil disimpan.');
     }
 
@@ -82,16 +108,21 @@ class OrderController extends BaseController
     {
         $orderModel = new PaymentOrderModel();
         $userModel  = new UserModel();
-        $order      = $orderModel->find($id);
+        $db         = Database::connect();
+        $now        = Time::now('Asia/Jakarta')->toDateTimeString();
+
+        $db->transStart();
+        $order = $this->findLockedOrder($db, $orderModel, $id);
 
         if ($order === null) {
+            $db->transComplete();
             return redirect()->back()->with('error', 'Data pesanan tidak ditemukan.');
         }
 
-        $db  = Database::connect();
-        $now = Time::now('Asia/Jakarta')->toDateTimeString();
-
-        $db->transStart();
+        if (($order['status'] ?? '') !== 'pending') {
+            $db->transComplete();
+            return redirect()->back()->with('error', 'Hanya pesanan berstatus pending yang dapat disetujui.');
+        }
 
         $orderModel->update($id, [
             'status'      => 'approved',
@@ -100,10 +131,15 @@ class OrderController extends BaseController
         ]);
 
         $userModel->update((int) $order['user_id'], [
-            'is_premium' => 1,
+            'is_premium'    => 1,
+            'premium_until' => null,
         ]);
 
         $db->transComplete();
+
+        if (! $db->transStatus()) {
+            return redirect()->back()->with('error', 'Gagal memproses persetujuan pembayaran.');
+        }
 
         return redirect()->to('/admin/orders')->with('success', 'Pembayaran disetujui dan akun peserta kini berstatus Premium.');
     }
@@ -111,10 +147,19 @@ class OrderController extends BaseController
     public function reject(int $id): RedirectResponse
     {
         $orderModel = new PaymentOrderModel();
-        $order      = $orderModel->find($id);
+        $db         = Database::connect();
+
+        $db->transStart();
+        $order = $this->findLockedOrder($db, $orderModel, $id);
 
         if ($order === null) {
+            $db->transComplete();
             return redirect()->back()->with('error', 'Data pesanan tidak ditemukan.');
+        }
+
+        if (($order['status'] ?? '') !== 'pending') {
+            $db->transComplete();
+            return redirect()->back()->with('error', 'Hanya pesanan berstatus pending yang dapat ditolak.');
         }
 
         $orderModel->update($id, [
@@ -123,7 +168,27 @@ class OrderController extends BaseController
             'verified_at' => Time::now('Asia/Jakarta')->toDateTimeString(),
         ]);
 
+        $db->transComplete();
+
+        if (! $db->transStatus()) {
+            return redirect()->back()->with('error', 'Gagal memproses penolakan pembayaran.');
+        }
+
         return redirect()->to('/admin/orders')->with('info', 'Pengajuan pembayaran ditolak.');
+    }
+
+    private function findLockedOrder(\CodeIgniter\Database\BaseConnection $db, PaymentOrderModel $orderModel, int $id): ?array
+    {
+        if ($db->DBDriver === 'MySQLi') {
+            $row = $db->query(
+                'SELECT * FROM ' . $db->prefixTable('payment_orders') . ' WHERE id = ? FOR UPDATE',
+                [$id]
+            )->getRowArray();
+
+            return is_array($row) ? $row : null;
+        }
+
+        return $orderModel->find($id);
     }
 
     public function viewProof(int $id): ResponseInterface

@@ -90,10 +90,17 @@ class MidtransService
      */
     public function verifyWebhookSignature(array $payload, string $serverKey): bool
     {
-        $orderId     = (string) ($payload['order_id'] ?? '');
-        $statusCode  = (string) ($payload['status_code'] ?? '');
-        $grossAmount = (string) ($payload['gross_amount'] ?? '');
-        $signature   = (string) ($payload['signature_key'] ?? '');
+        if (! is_scalar($payload['order_id'] ?? null)
+            || ! is_scalar($payload['status_code'] ?? null)
+            || ! is_scalar($payload['gross_amount'] ?? null)
+            || ! is_string($payload['signature_key'] ?? null)) {
+            return false;
+        }
+
+        $orderId     = (string) $payload['order_id'];
+        $statusCode  = (string) $payload['status_code'];
+        $grossAmount = (string) $payload['gross_amount'];
+        $signature   = $payload['signature_key'];
 
         if ($orderId === '' || $statusCode === '' || $grossAmount === '' || $signature === '' || $serverKey === '') {
             return false;
@@ -105,28 +112,40 @@ class MidtransService
     }
 
     /**
-     * Sinkronkan status order & aktivasi Premium berdasarkan payload resmi Midtrans.
+     * Sinkronkan status order & aktivasi Premium berdasarkan payload resmi Midtrans (aman dari race condition & overflow).
      */
     public function syncOrderWithGatewayPayload(array $order, array $tx): string
     {
+        $txOrderId = trim((string) ($tx['order_id'] ?? ''));
+        if ($txOrderId !== '' && $txOrderId !== (string) ($order['order_code'] ?? '')) {
+            throw new RuntimeException('Order ID pada payload tidak cocok dengan tagihan.');
+        }
+
         $reportedAmount = (int) round((float) ($tx['gross_amount'] ?? 0));
-        if ($reportedAmount > 0 && $reportedAmount !== (int) $order['amount']) {
+        if ($reportedAmount <= 0 || $reportedAmount !== (int) $order['amount']) {
             throw new RuntimeException('Nominal pembayaran dari gateway tidak sesuai dengan tagihan order.');
         }
 
         $txStatus    = strtolower((string) ($tx['transaction_status'] ?? 'pending'));
         $fraudStatus = strtolower((string) ($tx['fraud_status'] ?? 'accept'));
-        $rawType     = (string) ($tx['payment_type'] ?? '');
-        $paymentType = $rawType !== '' ? strtoupper(str_replace('_', ' ', $rawType)) : (string) $order['payment_method'];
-        $txId        = (string) ($tx['transaction_id'] ?? ($order['gateway_tx_id'] ?? ''));
+        $rawType     = is_string($tx['payment_type'] ?? null) ? trim($tx['payment_type']) : '';
+        $txId        = is_scalar($tx['transaction_id'] ?? null) ? trim((string) $tx['transaction_id']) : '';
 
-        if ($txStatus === 'settlement' || ($txStatus === 'capture' && $fraudStatus === 'accept')) {
-            $newStatus = 'approved';
-        } elseif (in_array($txStatus, ['deny', 'cancel', 'expire', 'failure'], true)
-            || ($txStatus === 'capture' && $fraudStatus === 'deny')) {
-            $newStatus = 'rejected';
+        if ($rawType !== '') {
+            $paymentType   = strtoupper(str_replace('_', ' ', $rawType));
+            $paymentMethod = mb_substr('Midtrans (' . $paymentType . ')', 0, 80);
         } else {
-            $newStatus = 'pending';
+            $paymentMethod = mb_substr((string) ($order['payment_method'] ?? 'Midtrans'), 0, 80);
+        }
+
+        $isRefunded = in_array($txStatus, ['refund', 'partial_refund', 'chargeback', 'partial_chargeback'], true);
+        if ($txStatus === 'settlement' || ($txStatus === 'capture' && $fraudStatus === 'accept')) {
+            $targetStatus = 'approved';
+        } elseif ($isRefunded || in_array($txStatus, ['deny', 'cancel', 'expire', 'failure'], true)
+            || ($txStatus === 'capture' && $fraudStatus === 'deny')) {
+            $targetStatus = 'rejected';
+        } else {
+            $targetStatus = 'pending';
         }
 
         $db         = Database::connect();
@@ -136,22 +155,57 @@ class MidtransService
 
         $db->transStart();
 
+        $lockedOrder = $order;
+        if ($db->DBDriver === 'MySQLi') {
+            $row = $db->query(
+                'SELECT * FROM ' . $db->prefixTable('payment_orders') . ' WHERE id = ? FOR UPDATE',
+                [(int) $order['id']]
+            )->getRowArray();
+            if (is_array($row)) {
+                $lockedOrder = $row;
+            }
+        }
+
+        $currentStatus = (string) ($lockedOrder['status'] ?? 'pending');
+        $finalStatus   = $currentStatus;
+
         $updateData = [
-            'gateway_status' => $txStatus,
-            'gateway_tx_id'  => $txId !== '' ? $txId : null,
-            'payment_method' => 'Midtrans (' . $paymentType . ')',
+            'gateway_status' => mb_substr($txStatus, 0, 40),
+            'gateway_tx_id'  => $txId !== '' ? mb_substr($txId, 0, 100) : ($lockedOrder['gateway_tx_id'] ?? null),
+            'payment_method' => $paymentMethod,
         ];
 
-        if ($newStatus === 'approved') {
-            $updateData['status']      = 'approved';
-            $updateData['verified_at'] = $order['verified_at'] ?? $now;
-            $orderModel->update((int) $order['id'], $updateData);
-            $userModel->update((int) $order['user_id'], ['is_premium' => 1]);
-        } elseif ($newStatus === 'rejected' && $order['status'] === 'pending') {
+        if ($currentStatus === 'pending') {
+            if ($targetStatus === 'approved') {
+                $updateData['status']      = 'approved';
+                $updateData['verified_at'] = $lockedOrder['verified_at'] ?? $now;
+                $orderModel->update((int) $lockedOrder['id'], $updateData);
+                $userModel->update((int) $lockedOrder['user_id'], [
+                    'is_premium'    => 1,
+                    'premium_until' => null,
+                ]);
+                $finalStatus = 'approved';
+            } elseif ($targetStatus === 'rejected') {
+                $updateData['status'] = 'rejected';
+                $orderModel->update((int) $lockedOrder['id'], $updateData);
+                $finalStatus = 'rejected';
+            } else {
+                $orderModel->update((int) $lockedOrder['id'], $updateData);
+            }
+        } elseif ($currentStatus === 'approved' && $isRefunded) {
             $updateData['status'] = 'rejected';
-            $orderModel->update((int) $order['id'], $updateData);
+            $orderModel->update((int) $lockedOrder['id'], $updateData);
+            $otherApproved = $orderModel->where('user_id', (int) $lockedOrder['user_id'])
+                ->where('status', 'approved')
+                ->where('id !=', (int) $lockedOrder['id'])
+                ->countAllResults();
+            if ($otherApproved === 0) {
+                $userModel->update((int) $lockedOrder['user_id'], ['is_premium' => 0]);
+            }
+            $finalStatus = 'rejected';
         } else {
-            $orderModel->update((int) $order['id'], $updateData);
+            // Order sudah rejected atau sudah final — catat metadata gateway saja tanpa mengubah status
+            $orderModel->update((int) $lockedOrder['id'], $updateData);
         }
 
         $db->transComplete();
@@ -160,7 +214,7 @@ class MidtransService
             throw new RuntimeException('Gagal memperbarui status order di database.');
         }
 
-        return $newStatus;
+        return $finalStatus;
     }
 
     /**

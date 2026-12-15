@@ -34,13 +34,18 @@ class ExamAttemptModel extends Model
             ->first();
     }
 
-    public function getHistoryByUser(int $userId): array
+    public function getHistoryByUser(int $userId, int $limit = 100): array
     {
-        return $this->select('exam_attempts.*, tryout_packages.title AS package_title, tryout_packages.package_type, tryout_packages.duration_minutes')
+        $builder = $this->select('exam_attempts.*, tryout_packages.title AS package_title, tryout_packages.package_type, tryout_packages.duration_minutes')
             ->join('tryout_packages', 'tryout_packages.id = exam_attempts.tryout_package_id')
             ->where('exam_attempts.user_id', $userId)
-            ->orderBy('exam_attempts.id', 'DESC')
-            ->findAll();
+            ->orderBy('exam_attempts.id', 'DESC');
+
+        if ($limit > 0) {
+            $builder->limit($limit);
+        }
+
+        return $builder->findAll();
     }
 
     public function getAllWithUserAndPackage(int $limit = 150): array
@@ -51,5 +56,24 @@ class ExamAttemptModel extends Model
             ->orderBy('exam_attempts.id', 'DESC')
             ->limit($limit)
             ->findAll();
+    }
+
+    public function getPaginatedWithUserAndPackage(?string $search = null, int $perPage = 50): array
+    {
+        $this->select('exam_attempts.id, exam_attempts.user_id, exam_attempts.tryout_package_id, exam_attempts.started_at, exam_attempts.status, exam_attempts.twk_score, exam_attempts.tiu_score, exam_attempts.tkp_score, exam_attempts.total_score, exam_attempts.is_passed, users.name AS user_name, users.email AS user_email, tryout_packages.title AS package_title, tryout_packages.package_type')
+            ->join('users', 'users.id = exam_attempts.user_id')
+            ->join('tryout_packages', 'tryout_packages.id = exam_attempts.tryout_package_id')
+            ->orderBy('exam_attempts.id', 'DESC');
+
+        $trimmed = trim((string) $search);
+        if ($trimmed !== '') {
+            $this->groupStart()
+                ->like('users.name', $trimmed)
+                ->orLike('users.email', $trimmed)
+                ->orLike('tryout_packages.title', $trimmed)
+                ->groupEnd();
+        }
+
+        return $this->paginate(max(1, min(200, $perPage)));
     }
 }

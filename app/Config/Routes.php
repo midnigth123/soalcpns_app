@@ -15,6 +15,10 @@ $routes->get('login', 'AuthController::login');
 $routes->post('login', 'AuthController::attemptLogin');
 $routes->get('register', 'AuthController::register');
 $routes->post('register', 'AuthController::attemptRegister');
+$routes->get('forgot-password', 'AuthController::forgotPassword');
+$routes->post('forgot-password', 'AuthController::sendResetLink');
+$routes->get('reset-password/(:segment)', 'AuthController::resetPasswordForm/$1');
+$routes->post('reset-password/(:segment)', 'AuthController::processResetPassword/$1');
 $routes->post('logout', 'AuthController::logout', ['filter' => 'auth']);
 
 // Area Terautentikasi (Peserta & Admin)
@@ -48,7 +52,7 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
     $routes->get('upgrade', 'UpgradeController::index');
     $routes->get('upgrade/qris', 'UpgradeController::qrisImage');
     $routes->post('upgrade/pay', 'UpgradeController::createMidtransPayment');
-    $routes->get('upgrade/check/(:segment)', 'UpgradeController::checkMidtransStatus/$1');
+    $routes->get('upgrade/check/(:segment)', static fn () => redirect()->to('/upgrade'));
     $routes->post('upgrade/check/(:segment)', 'UpgradeController::checkMidtransStatus/$1');
     $routes->post('upgrade/submit', 'UpgradeController::submitOrder');
 
@@ -99,6 +103,8 @@ $routes->group('admin', ['filter' => ['auth', 'role:admin'], 'namespace' => 'App
     $routes->get('results', 'ResultController::index');
     $routes->get('results/(:num)/detail', 'ResultController::detail/$1');
     $routes->get('users', 'UserController::index');
+    $routes->post('users/email-settings', 'UserController::saveEmailSettings');
+    $routes->post('users/(:num)/update', 'UserController::update/$1');
     $routes->post('users/(:num)/toggle-active', 'UserController::toggleActive/$1');
     $routes->post('users/(:num)/toggle-premium', 'UserController::togglePremium/$1');
 });

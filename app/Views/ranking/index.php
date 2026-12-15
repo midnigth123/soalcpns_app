@@ -28,7 +28,7 @@
                 <div>
                     <div class="text-muted small">Peringkat Anda di Paket Ini</div>
                     <h2 class="fw-bold text-primary mb-0 font-mono-timer"><?= $myRank !== null ? '#' . esc($myRank) : '-' ?></h2>
-                    <small class="text-muted">Dari <?= esc(count($leaderboard)) ?> peserta selesai</small>
+                    <small class="text-muted">Dari <?= esc($totalParticipants ?? count($leaderboard)) ?> peserta selesai</small>
                 </div>
             </div>
         </div>

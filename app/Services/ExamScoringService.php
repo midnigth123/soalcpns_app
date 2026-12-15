@@ -55,24 +55,33 @@ class ExamScoringService
             }
         }
 
+        $questions = $this->packageQuestionModel->getPackageQuestions($packageId);
+        if ($questions === []) {
+            throw new RuntimeException('Paket try out belum memiliki soal aktif.');
+        }
+
+        $this->db->transStart();
+
+        // Kunci baris user agar request start ganda tidak membuat sesi in_progress kembar
+        if ($this->db->DBDriver === 'MySQLi') {
+            $this->db->query(
+                'SELECT id FROM ' . $this->db->prefixTable('users') . ' WHERE id = ? FOR UPDATE',
+                [$userId]
+            );
+        }
+
         $activeAttempt = $this->attemptModel->getActiveAttempt($userId, $packageId);
         if ($activeAttempt !== null) {
             if ($this->getRemainingSeconds($activeAttempt) > 0) {
+                $this->db->transComplete();
                 return $activeAttempt;
             }
             // Jika sudah melewati batas waktu server, tutup sesi lama terlebih dahulu
             $this->finalizeAttempt((int) $activeAttempt['id'], 'expired');
         }
 
-        $questions = $this->packageQuestionModel->getPackageQuestions($packageId);
-        if ($questions === []) {
-            throw new RuntimeException('Paket try out belum memiliki soal aktif.');
-        }
-
         $now    = Time::now('Asia/Jakarta');
         $endsAt = $now->addMinutes((int) $package['duration_minutes']);
-
-        $this->db->transStart();
 
         $attemptId = $this->attemptModel->insert([
             'user_id'           => $userId,
@@ -82,21 +91,43 @@ class ExamScoringService
             'status'            => 'in_progress',
         ], true);
 
+        $initialAnswerRows = [];
         foreach ($questions as $q) {
-            $this->answerModel->insert([
+            $initialAnswerRows[] = [
                 'exam_attempt_id'    => $attemptId,
                 'question_id'        => (int) $q['id'],
                 'selected_option_id' => null,
                 'is_doubtful'        => 0,
                 'score_earned'       => 0,
                 'answered_at'        => null,
-            ]);
+            ];
+        }
+
+        if ($initialAnswerRows !== []) {
+            $this->answerModel->insertBatch($initialAnswerRows, null, 200);
         }
 
         $this->db->transComplete();
 
-        if (! $this->db->transStatus()) {
+        if (! $this->db->transStatus() || ! $attemptId) {
             throw new RuntimeException('Gagal membuat sesi ujian baru.');
+        }
+
+        return $this->attemptModel->find($attemptId);
+    }
+
+    /**
+     * Kunci baris exam_attempts pada transaksi aktif untuk mencegah race condition.
+     */
+    private function lockAttemptRow(int $attemptId): ?array
+    {
+        if ($this->db->DBDriver === 'MySQLi') {
+            $row = $this->db->query(
+                'SELECT * FROM ' . $this->db->prefixTable('exam_attempts') . ' WHERE id = ? FOR UPDATE',
+                [$attemptId]
+            )->getRowArray();
+
+            return is_array($row) ? $row : null;
         }
 
         return $this->attemptModel->find($attemptId);
@@ -114,7 +145,7 @@ class ExamScoringService
     }
 
     /**
-     * Simpan jawaban peserta secara aman (validasi kepemilikan, waktu server, dan bobot opsi).
+     * Simpan jawaban peserta secara aman (validasi kepemilikan, waktu server, row-lock, dan bobot opsi).
      */
     public function saveAnswer(
         int $attemptId,
@@ -123,40 +154,6 @@ class ExamScoringService
         ?int $selectedOptionId,
         bool $isDoubtful
     ): array {
-        $attempt = $this->attemptModel->find($attemptId);
-        if ($attempt === null || (int) $attempt['user_id'] !== $userId) {
-            throw new RuntimeException('Sesi ujian tidak ditemukan.');
-        }
-
-        if ($attempt['status'] !== 'in_progress') {
-            return [
-                'expired'           => true,
-                'remaining_seconds' => 0,
-                'attempt'           => $attempt,
-            ];
-        }
-
-        $remaining = $this->getRemainingSeconds($attempt);
-        if ($remaining <= 0) {
-            $finalized = $this->finalizeAttempt($attemptId, 'expired');
-
-            return [
-                'expired'           => true,
-                'remaining_seconds' => 0,
-                'attempt'           => $finalized,
-            ];
-        }
-
-        // Pastikan soal memang ada di paket ujian ini
-        $pkgQuestion = $this->packageQuestionModel
-            ->where('tryout_package_id', (int) $attempt['tryout_package_id'])
-            ->where('question_id', $questionId)
-            ->first();
-
-        if ($pkgQuestion === null) {
-            throw new RuntimeException('Soal tidak termasuk dalam paket ujian ini.');
-        }
-
         $question = $this->questionModel->find($questionId);
         if ($question === null) {
             throw new RuntimeException('Data soal tidak ditemukan.');
@@ -180,10 +177,53 @@ class ExamScoringService
             $answeredAt  = $nowString;
         }
 
+        $this->db->transStart();
+
+        $attempt = $this->lockAttemptRow($attemptId);
+        if ($attempt === null || (int) $attempt['user_id'] !== $userId) {
+            $this->db->transComplete();
+            throw new RuntimeException('Sesi ujian tidak ditemukan.');
+        }
+
+        if ($attempt['status'] !== 'in_progress') {
+            $this->db->transComplete();
+
+            return [
+                'expired'           => true,
+                'remaining_seconds' => 0,
+                'attempt'           => $attempt,
+            ];
+        }
+
+        $remaining = $this->getRemainingSeconds($attempt);
+        if ($remaining <= 0) {
+            $finalized = $this->finalizeAttempt($attemptId, 'expired');
+            $this->db->transComplete();
+
+            return [
+                'expired'           => true,
+                'remaining_seconds' => 0,
+                'attempt'           => $finalized,
+            ];
+        }
+
+        // Pastikan soal termasuk dalam snapshot sesi ujian (atau paket ujian jika attempt lama)
         $existingAnswer = $this->answerModel
             ->where('exam_attempt_id', $attemptId)
             ->where('question_id', $questionId)
             ->first();
+
+        if ($existingAnswer === null) {
+            $pkgQuestion = $this->packageQuestionModel
+                ->where('tryout_package_id', (int) $attempt['tryout_package_id'])
+                ->where('question_id', $questionId)
+                ->first();
+
+            if ($pkgQuestion === null) {
+                $this->db->transComplete();
+                throw new RuntimeException('Soal tidak termasuk dalam paket ujian ini.');
+            }
+        }
 
         $payload = [
             'selected_option_id' => $selectedOptionId,
@@ -200,6 +240,12 @@ class ExamScoringService
             $this->answerModel->insert($payload);
         }
 
+        $this->db->transComplete();
+
+        if (! $this->db->transStatus()) {
+            throw new RuntimeException('Gagal menyimpan jawaban.');
+        }
+
         return [
             'expired'           => false,
             'remaining_seconds' => $remaining,
@@ -209,26 +255,35 @@ class ExamScoringService
     }
 
     /**
-     * Finalisasi ujian dan hitung ulang seluruh skor TWK, TIU, TKP secara transaksional.
+     * Finalisasi ujian dan hitung ulang seluruh skor TWK, TIU, TKP secara transaksional & idempoten.
      */
     public function finalizeAttempt(int $attemptId, string $targetStatus = 'completed'): array
     {
-        $attempt = $this->attemptModel->find($attemptId);
-        if ($attempt === null) {
-            throw new RuntimeException('Sesi ujian tidak ditemukan.');
-        }
-
-        if ($attempt['status'] !== 'in_progress') {
-            return $attempt;
-        }
-
         if (! in_array($targetStatus, ['completed', 'expired'], true)) {
             $targetStatus = 'completed';
         }
 
-        $package    = $this->packageModel->find((int) $attempt['tryout_package_id']);
-        $categories = $this->categoryModel->getAllOrdered();
-        $pkgQuestions = $this->packageQuestionModel->getPackageQuestions((int) $attempt['tryout_package_id']);
+        $this->db->transStart();
+
+        $attempt = $this->lockAttemptRow($attemptId);
+        if ($attempt === null) {
+            $this->db->transComplete();
+            throw new RuntimeException('Sesi ujian tidak ditemukan.');
+        }
+
+        if ($attempt['status'] !== 'in_progress') {
+            $this->db->transComplete();
+
+            return $attempt;
+        }
+
+        if ($this->getRemainingSeconds($attempt) <= 0) {
+            $targetStatus = 'expired';
+        }
+
+        $package      = $this->packageModel->find((int) $attempt['tryout_package_id']);
+        $categories   = $this->categoryModel->getAllOrdered();
+        $pkgQuestions = $this->packageQuestionModel->getQuestionsForAttempt($attemptId, (int) $attempt['tryout_package_id']);
         $answersMap   = $this->answerModel->getMapByAttempt($attemptId);
 
         $scoresByCode    = ['TWK' => 0, 'TIU' => 0, 'TKP' => 0];
@@ -247,8 +302,6 @@ class ExamScoringService
                 $optionsById[(int) $opt['id']] = $opt;
             }
         }
-
-        $this->db->transStart();
 
         foreach ($pkgQuestions as $q) {
             $qId     = (int) $q['id'];

@@ -64,9 +64,15 @@ class ProfileController extends BaseController
             return redirect()->back()->with('error', 'Kata sandi saat ini tidak sesuai.');
         }
 
-        $userModel->update($userId, [
+        $updated = $userModel->update($userId, [
             'password_hash' => password_hash((string) $this->request->getPost('new_password'), PASSWORD_DEFAULT),
         ]);
+
+        if (! $updated) {
+            return redirect()->back()->with('error', 'Gagal memperbarui kata sandi.');
+        }
+
+        session()->regenerate(true);
 
         return redirect()->to('/profile')->with('success', 'Kata sandi berhasil diubah.');
     }

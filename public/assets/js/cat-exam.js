@@ -10,10 +10,17 @@
     const syncUrl = app.dataset.syncUrl;
     const submitUrl = app.dataset.submitUrl;
 
-    let remainingSeconds = parseInt(app.dataset.remainingSeconds || '0', 10);
+    let remainingSeconds = Math.max(0, parseInt(app.dataset.remainingSeconds || '0', 10) || 0);
+    let deadlineMs = Date.now() + remainingSeconds * 1000;
+    let lastSyncAt = Date.now();
     let currentIndex = 0;
     let isSubmitting = false;
     let saveChain = Promise.resolve();
+
+    function setRemainingSeconds(sec) {
+        remainingSeconds = Math.max(0, parseInt(sec || '0', 10) || 0);
+        deadlineMs = Date.now() + remainingSeconds * 1000;
+    }
 
     const cards = Array.from(document.querySelectorAll('.question-card'));
     const navButtons = Array.from(document.querySelectorAll('.cat-nav-btn'));
@@ -66,9 +73,7 @@
 
     function renderTimer() {
         timerEl.textContent = formatDuration(remainingSeconds);
-        if (remainingSeconds <= 300) {
-            timerEl.classList.add('text-danger');
-        }
+        timerEl.classList.toggle('text-danger', remainingSeconds <= 300);
     }
 
     function showQuestion(index) {
@@ -139,7 +144,8 @@
                 }
 
                 if (response.ok && data.status === 'ok') {
-                    remainingSeconds = parseInt(data.remaining_seconds, 10);
+                    setRemainingSeconds(data.remaining_seconds);
+                    lastSyncAt = Date.now();
                     renderTimer();
                     statusEl.textContent = `Tersimpan otomatis pukul ${data.saved_at}`;
                     statusEl.className = 'text-success small';
@@ -171,7 +177,8 @@
                 return;
             }
             if (response.ok && data.status === 'ok') {
-                remainingSeconds = parseInt(data.remaining_seconds, 10);
+                setRemainingSeconds(data.remaining_seconds);
+                lastSyncAt = Date.now();
                 renderTimer();
             }
         } catch (err) {
@@ -290,17 +297,36 @@
         btn.addEventListener('click', confirmAndSubmit);
     });
 
-    // Jalankan countdown setiap 1 detik & sinkronisasi ke server tiap 30 detik
-    renderTimer();
-    const countdownInterval = setInterval(() => {
+    // Jalankan countdown berbasis patokan Date.now() agar kebal throttling tab background & sinkronisasi ke server
+    const refreshRemainingFromClock = () => {
+        remainingSeconds = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+        renderTimer();
         if (remainingSeconds <= 0) {
             clearInterval(countdownInterval);
             submitExam('expired');
-            return;
+            return false;
         }
-        remainingSeconds -= 1;
-        renderTimer();
+        return true;
+    };
+
+    renderTimer();
+    const countdownInterval = setInterval(() => {
+        refreshRemainingFromClock();
     }, 1000);
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+            if (refreshRemainingFromClock() && Date.now() - lastSyncAt >= 2000) {
+                syncTimeWithServer();
+            }
+        }
+    });
+
+    window.addEventListener('focus', () => {
+        if (refreshRemainingFromClock() && Date.now() - lastSyncAt >= 2000) {
+            syncTimeWithServer();
+        }
+    });
 
     setInterval(syncTimeWithServer, 30000);
 })();

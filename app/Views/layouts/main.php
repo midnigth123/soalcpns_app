@@ -16,7 +16,7 @@
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-    <link href="<?= base_url('assets/css/app.css?v=20261214k') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/app.css?v=20261215a') ?>" rel="stylesheet">
     <meta name="page-styles-start">
     <?= $this->renderSection('styles') ?>
     <meta name="page-styles-end">
@@ -566,7 +566,7 @@ document.addEventListener('DOMContentLoaded', () => {
         activeNavController = new AbortController();
         const signal = activeNavController.signal;
 
-        // Tutup drawer mobile jika sedang terbuka
+        // Tutup drawer mobile & modal Bootstrap yang sedang terbuka agar backdrop tidak macet
         const mobileEl = document.getElementById('mobileSidebar');
         if (mobileEl && typeof bootstrap !== 'undefined') {
             const offcanvas = bootstrap.Offcanvas.getInstance(mobileEl);
@@ -574,6 +574,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 offcanvas.hide();
             }
         }
+        if (typeof bootstrap !== 'undefined') {
+            document.querySelectorAll('.modal.show').forEach((m) => {
+                bootstrap.Modal.getInstance(m)?.hide();
+            });
+        }
+        document.querySelectorAll('.modal-backdrop').forEach((b) => b.remove());
+        document.body.classList.remove('modal-open');
+        document.body.style.overflow = '';
+        document.body.style.paddingRight = '';
 
         // Gerakkan pill aktif di sidebar segera agar respons terasa instan & lembut
         syncSidebarActiveByUrl(parsed.href, false);
@@ -681,6 +690,7 @@ document.addEventListener('DOMContentLoaded', () => {
             mainContent.classList.remove('is-leaving');
             void mainContent.offsetWidth;
             mainContent.classList.add('is-entering');
+            setTimeout(() => mainContent.classList.remove('is-entering'), 380);
 
             if (pushHistory && window.history && typeof window.history.pushState === 'function') {
                 window.history.pushState({ softNav: true }, '', finalUrl);
@@ -732,6 +742,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     window.addEventListener('popstate', () => {
         navigateSoft(window.location.href, false);
+    });
+
+    document.addEventListener('show.bs.modal', () => {
+        mainContent.classList.remove('is-entering', 'is-leaving');
     });
 });
 </script>

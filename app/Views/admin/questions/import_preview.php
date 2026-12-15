@@ -46,10 +46,11 @@
     </div>
 <?php endif; ?>
 
-<form action="<?= site_url('admin/questions/import/commit') ?>" method="post">
+<form action="<?= site_url('admin/questions/import/commit') ?>" method="post" id="importCommitForm">
     <?= csrf_field() ?>
     <input type="hidden" name="import_token" value="<?= esc($token) ?>">
     <input type="hidden" name="default_question_type" value="<?= esc($defaultQuestionType) ?>">
+    <input type="hidden" name="packed_items_json" id="packedItemsJson" value="">
 
     <!-- Pengaturan Paket & Skoring TKP -->
     <div class="card mb-4">
@@ -233,6 +234,39 @@ document.addEventListener('DOMContentLoaded', () => {
             const val = bulkSubInput.value.trim();
             document.querySelectorAll('.sub-category-input').forEach((input) => {
                 input.value = val;
+            });
+        });
+    }
+
+    // Kemas item preview menjadi satu JSON payload agar tidak terpotong batas max_input_vars PHP pada paket >145 soal
+    const commitForm = document.getElementById('importCommitForm');
+    const packedInput = document.getElementById('packedItemsJson');
+    if (commitForm && packedInput) {
+        commitForm.addEventListener('submit', () => {
+            const include = [];
+            const items = {};
+            const perItemFields = commitForm.querySelectorAll('input[name^="include["], input[name^="items["], select[name^="items["], textarea[name^="items["]');
+
+            commitForm.querySelectorAll('.include-checkbox:checked').forEach((cb) => {
+                const idx = cb.value;
+                include.push(parseInt(idx, 10));
+                const getVal = (field) => {
+                    const el = commitForm.querySelector(`[name="items[${idx}][${field}]"]`);
+                    return el ? el.value : '';
+                };
+                items[idx] = {
+                    question_type: getVal('question_type'),
+                    category_code: getVal('category_code'),
+                    sub_category: getVal('sub_category'),
+                    correct_option: getVal('correct_option'),
+                    question_text: getVal('question_text'),
+                    explanation: getVal('explanation'),
+                };
+            });
+
+            packedInput.value = JSON.stringify({ include, items });
+            perItemFields.forEach((el) => {
+                el.disabled = true;
             });
         });
     }

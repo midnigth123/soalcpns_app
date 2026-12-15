@@ -113,14 +113,23 @@ document.addEventListener('DOMContentLoaded', () => {
                     return;
                 }
 
+                const escapeHtml = (str) => String(str ?? '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
+
+                const safeLabel = escapeHtml(data.correct_label);
+                const safeExp = escapeHtml(data.explanation).replace(/\r?\n/g, '<br>');
                 const alertClass = data.is_correct ? 'alert-success' : (data.scoring_type === 'scale' && data.score_earned >= 3 ? 'alert-info' : 'alert-warning');
                 const titleText = data.scoring_type === 'scale'
-                    ? `Skor diperoleh: +${data.score_earned} (Opsi Terbaik: ${data.correct_label})`
-                    : (data.is_correct ? `Benar! (+${data.score_earned} poin)` : `Kurang tepat. Kunci jawaban: ${data.correct_label}`);
+                    ? `Skor diperoleh: +${escapeHtml(data.score_earned)} (Opsi Terbaik: ${safeLabel})`
+                    : (data.is_correct ? `Benar! (+${escapeHtml(data.score_earned)} poin)` : `Kurang tepat. Kunci jawaban: ${safeLabel}`);
 
                 feedbackEl.dataset.noAutohide = '1';
                 feedbackEl.className = `alert ${alertClass} border-0 rounded-3 mt-3 mb-0`;
-                feedbackEl.innerHTML = `<div class="fw-bold mb-1">${titleText}</div><div class="small">${data.explanation}</div>`;
+                feedbackEl.innerHTML = `<div class="fw-bold mb-1">${titleText}</div><div class="small">${safeExp}</div>`;
                 feedbackEl.classList.remove('d-none');
 
                 document.querySelectorAll(`input[name="practice_q_${qId}"]`).forEach(r => r.disabled = true);

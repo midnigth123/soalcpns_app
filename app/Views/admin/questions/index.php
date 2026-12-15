@@ -41,13 +41,16 @@
             <?php endforeach; ?>
         </select>
     </div>
-    <div class="col-md-3">
+    <div class="col-md-2">
         <select name="difficulty" class="form-select form-select-sm">
-            <option value="">-- Semua Tingkat Kesulitan --</option>
+            <option value="">-- Semua Kesulitan --</option>
             <option value="easy" <?= $selectedDifficulty === 'easy' ? 'selected' : '' ?>>Easy</option>
             <option value="medium" <?= $selectedDifficulty === 'medium' ? 'selected' : '' ?>>Medium</option>
             <option value="hard" <?= $selectedDifficulty === 'hard' ? 'selected' : '' ?>>Hard</option>
         </select>
+    </div>
+    <div class="col-md-2">
+        <input type="text" name="q" class="form-control form-control-sm" placeholder="Cari soal / sub-materi..." value="<?= esc($search ?? '') ?>">
     </div>
     <div class="col-md-2">
         <button type="submit" class="btn btn-sm btn-outline-primary w-100">Filter</button>
@@ -107,5 +110,11 @@
             </tbody>
         </table>
     </div>
+    <?php if (isset($pager) && $pager->getPageCount() > 1): ?>
+        <div class="card-footer bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
+            <small class="text-muted">Halaman <?= esc($pager->getCurrentPage()) ?> dari <?= esc($pager->getPageCount()) ?> (Total <?= esc($pager->getTotal()) ?> soal)</small>
+            <div><?= $pager->links() ?></div>
+        </div>
+    <?php endif; ?>
 </div>
 <?= $this->endSection() ?>

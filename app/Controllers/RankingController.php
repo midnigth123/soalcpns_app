@@ -45,13 +45,9 @@ class RankingController extends BaseController
             ? $analyticsSvc->getPackageLeaderboard($selectedPackageId)
             : [];
 
-        $myRank = null;
-        foreach ($leaderboard as $idx => $row) {
-            if ((int) $row['user_id'] === $userId) {
-                $myRank = $idx + 1;
-                break;
-            }
-        }
+        $rankSummary = $selectedPackage !== null
+            ? $analyticsSvc->getPackageRankSummary($selectedPackageId, $userId)
+            : ['my_rank' => null, 'total_participants' => 0];
 
         return view('ranking/index', [
             'title'             => 'Ranking & Statistik SKD CPNS',
@@ -59,7 +55,8 @@ class RankingController extends BaseController
             'selectedPackage'   => $selectedPackage,
             'selectedPackageId' => $selectedPackageId,
             'leaderboard'       => $leaderboard,
-            'myRank'            => $myRank,
+            'myRank'            => $rankSummary['my_rank'],
+            'totalParticipants' => $rankSummary['total_participants'],
             'currentUserId'     => $userId,
             'analytics'         => $analyticsSvc->getUserDashboardAnalytics($userId),
             'categories'        => $categoryModel->getAllOrdered(),

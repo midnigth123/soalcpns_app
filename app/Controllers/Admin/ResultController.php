@@ -16,11 +16,14 @@ class ResultController extends BaseController
     public function index(): string
     {
         $attemptModel = new ExamAttemptModel();
-        $attempts     = $attemptModel->getAllWithUserAndPackage();
+        $search       = trim((string) ($this->request->getGet('q') ?? ''));
+        $attempts     = $attemptModel->getPaginatedWithUserAndPackage($search !== '' ? $search : null, 50);
 
         return view('admin/results/index', [
             'title'    => 'Rekap Hasil Try Out Peserta',
             'attempts' => $attempts,
+            'pager'    => $attemptModel->pager,
+            'search'   => $search,
         ]);
     }
 
@@ -44,7 +47,7 @@ class ResultController extends BaseController
 
         $user      = $userModel->find((int) $attempt['user_id']);
         $package   = $packageModel->find((int) $attempt['tryout_package_id']);
-        $questions = $packageQuestionModel->getPackageQuestions((int) $attempt['tryout_package_id']);
+        $questions = $packageQuestionModel->getQuestionsForAttempt($attemptId, (int) $attempt['tryout_package_id']);
         $qIds      = array_map(static fn (array $q): int => (int) $q['id'], $questions);
         $options   = $optionModel->getGroupedByQuestionIds($qIds);
         $answers   = $answerModel->getMapByAttempt($attemptId);

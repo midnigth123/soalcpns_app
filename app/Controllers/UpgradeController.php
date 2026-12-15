@@ -87,6 +87,14 @@ class UpgradeController extends BaseController
         }
 
         $settings = $settingsSvc->getSettings();
+        if (($settings['gateway_mode'] ?? 'manual') !== 'midtrans') {
+            return $this->response->setStatusCode(422)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Mode pembayaran aktif saat ini adalah transfer manual, bukan Midtrans otomatis.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
         if (! $settingsSvc->isMidtransConfigured($settings)) {
             return $this->response->setStatusCode(422)->setJSON([
                 'status'    => 'error',
@@ -96,10 +104,20 @@ class UpgradeController extends BaseController
         }
 
         $basePrice = (int) $settings['price'];
-        $user      = $userModel->find($userId) ?? [];
+        if ($basePrice <= 0) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Harga paket Premium tidak valid.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
 
-        // Gunakan ulang order Midtrans pending yang masih baru (< 12 jam) dengan nominal sama
-        $cutoff   = date('Y-m-d H:i:s', time() - 43200);
+        $user         = $userModel->find($userId) ?? [];
+        $isProd       = ! empty($settings['midtrans_is_production']);
+        $expectedHost = $isProd ? 'app.midtrans.com' : 'app.sandbox.midtrans.com';
+
+        // Gunakan ulang order Midtrans pending yang masih baru (< 10 menit), cocok environment-nya, dan belum expired
+        $cutoff   = date('Y-m-d H:i:s', time() - 600);
         $existing = $orderModel->where('user_id', $userId)
             ->where('gateway', 'midtrans')
             ->where('status', 'pending')
@@ -108,14 +126,38 @@ class UpgradeController extends BaseController
             ->orderBy('id', 'DESC')
             ->first();
 
-        if ($existing !== null && ! empty($existing['snap_token']) && ! empty($existing['payment_url'])) {
-            return $this->response->setJSON([
-                'status'       => 'ok',
-                'order_code'   => $existing['order_code'],
-                'snap_token'   => $existing['snap_token'],
-                'redirect_url' => $existing['payment_url'],
-                'csrf_hash'    => csrf_hash(),
-            ]);
+        if ($existing !== null
+            && ! empty($existing['snap_token'])
+            && ! empty($existing['payment_url'])
+            && str_contains((string) $existing['payment_url'], $expectedHost)
+            && ! in_array(strtolower((string) ($existing['gateway_status'] ?? '')), ['expire', 'deny', 'cancel', 'failure'], true)) {
+            $canReuse = true;
+            try {
+                $liveTx     = $midtrans->fetchTransactionStatus((string) $existing['order_code'], $settings);
+                $liveStatus = $midtrans->syncOrderWithGatewayPayload($existing, $liveTx);
+                if ($liveStatus === 'approved') {
+                    return $this->response->setJSON([
+                        'status'    => 'already_premium',
+                        'message'   => 'Pembayaran sebelumnya telah berhasil diverifikasi.',
+                        'csrf_hash' => csrf_hash(),
+                    ]);
+                }
+                if ($liveStatus === 'rejected') {
+                    $canReuse = false;
+                }
+            } catch (Throwable $e) {
+                // 404 saat peserta belum memilih channel di Snap berarti token masih fresh & bisa dipakai ulang
+            }
+
+            if ($canReuse) {
+                return $this->response->setJSON([
+                    'status'       => 'ok',
+                    'order_code'   => $existing['order_code'],
+                    'snap_token'   => $existing['snap_token'],
+                    'redirect_url' => $existing['payment_url'],
+                    'csrf_hash'    => csrf_hash(),
+                ]);
+            }
         }
 
         $orderCode = 'CPNS-' . date('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
@@ -130,6 +172,13 @@ class UpgradeController extends BaseController
         ];
 
         $orderId = $orderModel->insert($orderData, true);
+        if (! $orderId) {
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Gagal membuat data transaksi pembayaran.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
 
         try {
             $snap = $midtrans->createSnapTransaction($orderData, $user, $settings);
@@ -150,7 +199,7 @@ class UpgradeController extends BaseController
 
             return $this->response->setStatusCode(502)->setJSON([
                 'status'    => 'error',
-                'message'   => $e->getMessage(),
+                'message'   => 'Gagal memulai transaksi Midtrans. Silakan coba lagi atau periksa konfigurasi gateway.',
                 'csrf_hash' => csrf_hash(),
             ]);
         }
@@ -211,15 +260,19 @@ class UpgradeController extends BaseController
 
             return redirect()->to('/upgrade')->with('info', 'Status pembayaran di Midtrans masih: ' . ($tx['transaction_status'] ?? 'pending') . '.');
         } catch (Throwable $e) {
+            log_message('error', 'Midtrans checkStatus failed for {order}: {msg}', [
+                'order' => $order['order_code'],
+                'msg'   => $e->getMessage(),
+            ]);
             if ($wantsJson) {
                 return $this->response->setStatusCode(422)->setJSON([
                     'paid'      => false,
                     'status'    => $order['status'],
-                    'message'   => $e->getMessage(),
+                    'message'   => 'Gagal memeriksa status pembayaran ke gateway. Silakan coba beberapa saat lagi.',
                     'csrf_hash' => csrf_hash(),
                 ]);
             }
-            return redirect()->to('/upgrade')->with('error', $e->getMessage());
+            return redirect()->to('/upgrade')->with('error', 'Gagal memeriksa status pembayaran ke gateway. Silakan coba beberapa saat lagi.');
         }
     }
 
@@ -232,10 +285,16 @@ class UpgradeController extends BaseController
             return redirect()->to('/upgrade')->with('info', 'Akun Anda sudah berstatus Premium aktif.');
         }
 
+        $settingsSvc = new PaymentSettingsService();
+        $settings    = $settingsSvc->getSettings();
+        if (($settings['gateway_mode'] ?? 'manual') !== 'manual') {
+            return redirect()->to('/upgrade')->with('error', 'Mode pembayaran aktif saat ini adalah Midtrans otomatis.');
+        }
+
         $rules = [
             'payment_method' => 'required|max_length[80]',
             'notes'          => 'permit_empty|max_length[500]',
-            'payment_proof'  => 'uploaded[payment_proof]|ext_in[payment_proof,jpg,jpeg,png,pdf]|max_size[payment_proof,4096]',
+            'payment_proof'  => 'uploaded[payment_proof]|ext_in[payment_proof,jpg,jpeg,png,pdf]|mime_in[payment_proof,image/jpeg,image/jpg,image/png,application/pdf]|max_size[payment_proof,4096]',
         ];
 
         if (! $this->validate($rules)) {
@@ -244,25 +303,29 @@ class UpgradeController extends BaseController
 
         $file      = $this->request->getFile('payment_proof');
         $proofName = null;
+        $uploadDir = WRITEPATH . 'uploads/payments';
 
         if ($file !== null && $file->isValid() && ! $file->hasMoved()) {
-            $uploadDir = WRITEPATH . 'uploads/payments';
             if (! is_dir($uploadDir)) {
                 mkdir($uploadDir, 0775, true);
             }
             $proofName = $file->getRandomName();
-            $file->move($uploadDir, $proofName);
+            if (! $file->move($uploadDir, $proofName)) {
+                return redirect()->back()->withInput()->with('error', 'Gagal menyimpan file bukti pembayaran.');
+            }
         }
 
-        $settingsSvc  = new PaymentSettingsService();
-        $settings     = $settingsSvc->getSettings();
+        if ($proofName === null) {
+            return redirect()->back()->withInput()->with('error', 'File bukti pembayaran tidak valid.');
+        }
+
         $uniqueCode   = (int) (session()->get('upgrade_unique_code') ?: random_int(101, 899));
         $finalAmount  = (int) $settings['price'] + $uniqueCode;
 
         $orderModel = new PaymentOrderModel();
         $orderCode  = 'CPNS-' . date('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
 
-        $orderModel->insert([
+        $insertedId = $orderModel->insert([
             'user_id'        => $userId,
             'order_code'     => $orderCode,
             'amount'         => $finalAmount,
@@ -270,7 +333,12 @@ class UpgradeController extends BaseController
             'payment_proof'  => $proofName,
             'notes'          => trim((string) $this->request->getPost('notes')),
             'status'         => 'pending',
-        ]);
+        ], true);
+
+        if (! $insertedId) {
+            @unlink($uploadDir . '/' . $proofName);
+            return redirect()->back()->withInput()->with('error', 'Gagal mencatat pengajuan pembayaran. Silakan coba lagi.');
+        }
 
         session()->remove('upgrade_unique_code');
 

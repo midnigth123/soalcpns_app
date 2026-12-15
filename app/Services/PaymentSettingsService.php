@@ -57,13 +57,18 @@ class PaymentSettingsService
             && trim((string) ($cfg['midtrans_server_key'] ?? '')) !== '';
     }
 
-    public function saveSettings(array $data): void
+    public function saveSettings(array $data): bool
     {
         $dir = dirname($this->settingsPath);
-        if (! is_dir($dir)) {
-            mkdir($dir, 0775, true);
+        if (! is_dir($dir) && ! @mkdir($dir, 0775, true)) {
+            return false;
         }
 
-        file_put_contents($this->settingsPath, json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+        $encoded = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+        if ($encoded === false) {
+            return false;
+        }
+
+        return @file_put_contents($this->settingsPath, $encoded) !== false;
     }
 }

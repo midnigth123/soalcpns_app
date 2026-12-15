@@ -1,7 +1,13 @@
 <?= $this->extend('layouts/main') ?>
 
 <?= $this->section('content') ?>
-<h3 class="fw-bold mb-3">Rekap Hasil Try Out Seluruh Peserta</h3>
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+    <h3 class="fw-bold mb-0">Rekap Hasil Try Out Seluruh Peserta</h3>
+    <form method="get" class="d-flex gap-2" style="max-width: 340px; width: 100%;">
+        <input type="text" name="q" class="form-control form-control-sm" placeholder="Cari peserta, email, paket..." value="<?= esc($search ?? '') ?>">
+        <button type="submit" class="btn btn-sm btn-outline-primary flex-shrink-0">Cari</button>
+    </form>
+</div>
 
 <div class="card">
     <div class="table-responsive">
@@ -50,7 +56,7 @@
                                 <button type="button"
                                         class="btn btn-sm btn-outline-primary btn-view-detail"
                                         data-detail-url="<?= esc(site_url('admin/results/' . $row['id'] . '/detail')) ?>"
-                                        data-full-url="<?= esc(site_url('exam/' . $row['id'] . '/result')) ?>">
+                                        data-full-url="<?= $row['status'] === 'in_progress' ? '' : esc(site_url('exam/' . $row['id'] . '/result')) ?>">
                                     Lihat
                                 </button>
                             </td>
@@ -60,6 +66,12 @@
             </tbody>
         </table>
     </div>
+    <?php if (isset($pager) && $pager->getPageCount() > 1): ?>
+        <div class="card-footer bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
+            <small class="text-muted">Halaman <?= esc($pager->getCurrentPage()) ?> dari <?= esc($pager->getPageCount()) ?> (Total <?= esc($pager->getTotal()) ?> hasil)</small>
+            <div><?= $pager->links() ?></div>
+        </div>
+    <?php endif; ?>
 </div>
 
 <!-- Modal Detail Hasil Peserta -->
@@ -199,8 +211,14 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('.btn-view-detail').forEach((btn) => {
         btn.addEventListener('click', async () => {
             const detailUrl = btn.dataset.detailUrl;
-            const fullUrl = btn.dataset.fullUrl;
-            fullLinkEl.href = fullUrl;
+            const fullUrl = btn.dataset.fullUrl || '';
+            if (fullUrl) {
+                fullLinkEl.href = fullUrl;
+                fullLinkEl.classList.remove('d-none');
+            } else {
+                fullLinkEl.href = '#';
+                fullLinkEl.classList.add('d-none');
+            }
             titleEl.textContent = 'Detail Hasil Try Out';
             subtitleEl.textContent = '';
             bodyEl.innerHTML = '<div class="text-center py-5 text-muted"><div class="spinner-border text-primary mb-2" role="status"></div><div class="small">Memuat detail hasil...</div></div>';

@@ -11,12 +11,15 @@ class InitialSeeder extends Seeder
     {
         $now = Time::now('Asia/Jakarta')->toDateTimeString();
 
-        // 1. Seed Users (Admin & Peserta)
+        // 1. Seed Users (Admin & Peserta) - baca override dari .env bila tersedia
+        $adminPassword   = trim((string) env('SEED_ADMIN_PASSWORD', 'admin123'));
+        $pesertaPassword = trim((string) env('SEED_PESERTA_PASSWORD', 'peserta123'));
+
         $users = [
             [
                 'name'          => 'Administrator CPNS',
                 'email'         => 'admin@cpns.test',
-                'password_hash' => password_hash('admin123', PASSWORD_DEFAULT),
+                'password_hash' => password_hash($adminPassword !== '' ? $adminPassword : 'admin123', PASSWORD_DEFAULT),
                 'role'          => 'admin',
                 'is_active'     => 1,
                 'created_at'    => $now,
@@ -25,7 +28,7 @@ class InitialSeeder extends Seeder
             [
                 'name'          => 'Budi Santoso',
                 'email'         => 'peserta@cpns.test',
-                'password_hash' => password_hash('peserta123', PASSWORD_DEFAULT),
+                'password_hash' => password_hash($pesertaPassword !== '' ? $pesertaPassword : 'peserta123', PASSWORD_DEFAULT),
                 'role'          => 'peserta',
                 'is_active'     => 1,
                 'created_at'    => $now,

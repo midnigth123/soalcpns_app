@@ -73,7 +73,7 @@ class MaterialController extends BaseController
         $materialModel = new MaterialModel();
         $progressModel = new MaterialProgressModel();
 
-        $material = $materialModel->find($materialId);
+        $material = $materialModel->where('status', 'published')->find($materialId);
         if ($material === null) {
             if ($this->request->isAJAX()) {
                 return $this->response->setStatusCode(404)->setJSON([

@@ -151,29 +151,112 @@ class AnalyticsService
      */
     public function getPackageLeaderboard(int $packageId, int $limit = 50): array
     {
-        $rows = $this->db->table('exam_attempts ea')
-            ->select('ea.id, ea.user_id, u.name AS user_name, u.target_instansi, ea.twk_score, ea.tiu_score, ea.tkp_score, ea.total_score, ea.is_passed, ea.started_at, ea.submitted_at, TIMESTAMPDIFF(SECOND, ea.started_at, ea.submitted_at) AS duration_seconds')
-            ->join('users u', 'u.id = ea.user_id')
-            ->where('ea.tryout_package_id', $packageId)
-            ->whereIn('ea.status', ['completed', 'expired'])
-            ->orderBy('ea.is_passed', 'DESC')
-            ->orderBy('ea.total_score', 'DESC')
-            ->orderBy('ea.tkp_score', 'DESC')
-            ->orderBy('ea.tiu_score', 'DESC')
-            ->orderBy('ea.twk_score', 'DESC')
-            ->orderBy('duration_seconds', 'ASC')
-            ->get()
-            ->getResultArray();
+        $safeLimit = max(1, min(200, $limit));
+        $eaTable   = $this->db->prefixTable('exam_attempts');
+        $uTable    = $this->db->prefixTable('users');
 
-        // Ambil 1 skor terbaik per peserta agar papan peringkat adil
-        $bestPerUser = [];
-        foreach ($rows as $row) {
-            $uId = (int) $row['user_id'];
-            if (! isset($bestPerUser[$uId])) {
-                $bestPerUser[$uId] = $row;
-            }
-        }
+        $sql = "
+            SELECT id, user_id, user_name, target_instansi, twk_score, tiu_score, tkp_score, total_score, is_passed, started_at, submitted_at, duration_seconds
+            FROM (
+                SELECT
+                    ea.id,
+                    ea.user_id,
+                    u.name AS user_name,
+                    u.target_instansi,
+                    ea.twk_score,
+                    ea.tiu_score,
+                    ea.tkp_score,
+                    ea.total_score,
+                    ea.is_passed,
+                    ea.started_at,
+                    ea.submitted_at,
+                    COALESCE(TIMESTAMPDIFF(SECOND, ea.started_at, ea.submitted_at), 9999999) AS duration_seconds,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY ea.user_id
+                        ORDER BY ea.is_passed DESC,
+                                 ea.total_score DESC,
+                                 ea.tkp_score DESC,
+                                 ea.tiu_score DESC,
+                                 ea.twk_score DESC,
+                                 COALESCE(TIMESTAMPDIFF(SECOND, ea.started_at, ea.submitted_at), 9999999) ASC,
+                                 ea.id ASC
+                    ) AS rn
+                FROM {$eaTable} ea
+                INNER JOIN {$uTable} u ON u.id = ea.user_id
+                WHERE ea.tryout_package_id = ?
+                  AND ea.status IN ('completed', 'expired')
+            ) ranked
+            WHERE rn = 1
+            ORDER BY is_passed DESC,
+                     total_score DESC,
+                     tkp_score DESC,
+                     tiu_score DESC,
+                     twk_score DESC,
+                     duration_seconds ASC,
+                     id ASC
+            LIMIT ?
+        ";
 
-        return array_slice(array_values($bestPerUser), 0, $limit);
+        return $this->db->query($sql, [$packageId, $safeLimit])->getResultArray();
+    }
+
+    /**
+     * Hitung total peserta unik selesai & peringkat aktual user pada suatu paket (tidak terpotong LIMIT leaderboard).
+     *
+     * @return array{my_rank: ?int, total_participants: int}
+     */
+    public function getPackageRankSummary(int $packageId, int $userId): array
+    {
+        $eaTable = $this->db->prefixTable('exam_attempts');
+        $sql     = "
+            SELECT
+                COUNT(*) AS total_participants,
+                MAX(CASE WHEN user_id = ? THEN rank_pos ELSE NULL END) AS my_rank
+            FROM (
+                SELECT
+                    user_id,
+                    ROW_NUMBER() OVER (
+                        ORDER BY is_passed DESC,
+                                 total_score DESC,
+                                 tkp_score DESC,
+                                 tiu_score DESC,
+                                 twk_score DESC,
+                                 duration_seconds ASC,
+                                 id ASC
+                    ) AS rank_pos
+                FROM (
+                    SELECT
+                        ea.id,
+                        ea.user_id,
+                        ea.is_passed,
+                        ea.total_score,
+                        ea.tkp_score,
+                        ea.tiu_score,
+                        ea.twk_score,
+                        COALESCE(TIMESTAMPDIFF(SECOND, ea.started_at, ea.submitted_at), 9999999) AS duration_seconds,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY ea.user_id
+                            ORDER BY ea.is_passed DESC,
+                                     ea.total_score DESC,
+                                     ea.tkp_score DESC,
+                                     ea.tiu_score DESC,
+                                     ea.twk_score DESC,
+                                     COALESCE(TIMESTAMPDIFF(SECOND, ea.started_at, ea.submitted_at), 9999999) ASC,
+                                     ea.id ASC
+                        ) AS rn
+                    FROM {$eaTable} ea
+                    WHERE ea.tryout_package_id = ?
+                      AND ea.status IN ('completed', 'expired')
+                ) best_per_user
+                WHERE rn = 1
+            ) overall_ranked
+        ";
+
+        $row = $this->db->query($sql, [$userId, $packageId])->getRowArray();
+
+        return [
+            'my_rank'            => isset($row['my_rank']) && $row['my_rank'] !== null ? (int) $row['my_rank'] : null,
+            'total_participants' => (int) ($row['total_participants'] ?? 0),
+        ];
     }
 }

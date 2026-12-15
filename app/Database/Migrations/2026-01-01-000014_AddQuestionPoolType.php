@@ -19,14 +19,16 @@ class AddQuestionPoolType extends Migration
                 ],
             ]);
 
-            $this->db->query('CREATE INDEX idx_questions_type_active ON questions (question_type, is_active)');
+            $table = $this->db->prefixTable('questions');
+            $this->db->query("CREATE INDEX idx_questions_type_active ON {$table} (question_type, is_active)");
         }
     }
 
     public function down(): void
     {
         if ($this->db->fieldExists('question_type', 'questions')) {
-            $this->db->query('DROP INDEX idx_questions_type_active ON questions');
+            $table = $this->db->prefixTable('questions');
+            $this->db->query("DROP INDEX idx_questions_type_active ON {$table}");
             $this->forge->dropColumn('questions', 'question_type');
         }
     }

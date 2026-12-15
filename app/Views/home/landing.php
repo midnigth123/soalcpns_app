@@ -664,8 +664,8 @@
                             <span class="badge bg-warning text-dark">PALING POPULER</span>
                         </div>
                         <h3 class="fw-bold mb-1">Premium Penuh</h3>
-                        <div class="fs-2 fw-bold text-primary mb-3 font-mono-timer">Rp<?= number_format($price, 0, ',', '.') ?> <span class="fs-6 fw-normal text-muted">/ sekali aktivasi</span></div>
-                        <p class="text-muted small mb-4">Buka kunci seluruh paket Try Out SKD lengkap dan seluruh topik latihan.</p>
+                        <div class="fs-2 fw-bold text-primary mb-3 font-mono-timer">Rp<?= number_format($price, 0, ',', '.') ?> <span class="fs-6 fw-normal text-muted">/ sekali bayar &bull; Lifetime</span></div>
+                        <p class="text-muted small mb-4">Bayar sekali untuk akses seumur hidup ke seluruh paket Try Out SKD dan semua topik latihan.</p>
                         <ul class="small list-unstyled d-grid gap-2 mb-4 flex-grow-1">
                             <li><i class="bi bi-check-circle-fill text-success me-2"></i>Semua fitur Akun Gratis</li>
                             <li><i class="bi bi-check-circle-fill text-success me-2"></i>Buka <strong>Try Out SKD Lengkap 110 Soal</strong> (TWK, TIU, TKP)</li>

@@ -19,13 +19,13 @@
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-semibold text-secondary">Nama Lengkap</label>
-                        <input type="text" name="name" class="form-control" value="<?= old('name', $user['name'] ?? '') ?>" required>
+                        <input type="text" name="name" class="form-control" value="<?= esc((string) old('name', $user['name'] ?? '', false)) ?>" required>
                     </div>
                     <div class="mb-4">
                         <label class="form-label small fw-semibold text-secondary">Target Instansi / Kementerian / Pemda</label>
                         <input type="text" name="target_instansi" class="form-control"
                                placeholder="Misal: Kementerian Keuangan / Pemprov DKI Jakarta"
-                               value="<?= old('target_instansi', $user['target_instansi'] ?? '') ?>">
+                               value="<?= esc((string) old('target_instansi', $user['target_instansi'] ?? '', false)) ?>">
                     </div>
                     <button type="submit" class="btn btn-primary px-4">Simpan Profil</button>
                 </form>

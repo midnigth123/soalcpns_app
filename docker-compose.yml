@@ -6,9 +6,13 @@ services:
     container_name: soalcpns_app
     restart: unless-stopped
     ports:
-      - "8088:80"
+      - "${APP_PORT:-8088}:80"
     volumes:
       - .:/var/www/html
+    command:
+      - sh
+      - -c
+      - "mkdir -p /var/www/html/writable/cache /var/www/html/writable/logs /var/www/html/writable/session /var/www/html/writable/uploads && chown -R www-data:www-data /var/www/html/writable 2>/dev/null || true && chmod -R 775 /var/www/html/writable 2>/dev/null || true && exec docker-php-entrypoint apache2-foreground"
     environment:
       TZ: Asia/Jakarta
       CI_ENVIRONMENT: production
@@ -29,16 +33,16 @@ services:
       - --mysql-native-password=ON
     environment:
       TZ: Asia/Jakarta
-      MYSQL_DATABASE: soalcpns_db
-      MYSQL_USER: cpns_user
-      MYSQL_PASSWORD: cpns_secret_password
-      MYSQL_ROOT_PASSWORD: root_secret_password
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-soalcpns_db}
+      MYSQL_USER: ${MYSQL_USER:-cpns_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-cpns_secret_password}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_secret_password}
     ports:
-      - "3308:3306"
+      - "127.0.0.1:${MYSQL_HOST_PORT:-3308}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot_secret_password"]
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p\"$$MYSQL_ROOT_PASSWORD\""]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -55,7 +59,7 @@ services:
       PMA_ARBITRARY: 0
       TZ: Asia/Jakarta
     ports:
-      - "8081:80"
+      - "127.0.0.1:8081:80"
     depends_on:
       db:
         condition: service_healthy

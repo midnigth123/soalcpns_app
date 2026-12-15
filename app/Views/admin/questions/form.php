@@ -35,7 +35,7 @@
                     <label class="form-label">Sub-Kategori</label>
                     <input type="text" name="sub_category" class="form-control"
                            placeholder="Misal: Pancasila / Silogisme / Pelayanan Publik"
-                           value="<?= old('sub_category', $question['sub_category'] ?? '') ?>">
+                           value="<?= esc((string) old('sub_category', $question['sub_category'] ?? '', false)) ?>">
                 </div>
                 <div class="col-md-3">
                     <label class="form-label">Tingkat Kesulitan</label>
@@ -59,17 +59,17 @@
                 </div>
                 <div class="col-md-4">
                     <label class="form-label">Skor Benar (Mode Fixed)</label>
-                    <input type="number" name="correct_score" class="form-control" value="<?= old('correct_score', $question['correct_score'] ?? 5) ?>" required>
+                    <input type="number" name="correct_score" class="form-control" value="<?= esc((string) old('correct_score', $question['correct_score'] ?? 5, false)) ?>" required>
                 </div>
                 <div class="col-md-4">
                     <label class="form-label">Skor Salah (Mode Fixed)</label>
-                    <input type="number" name="wrong_score" class="form-control" value="<?= old('wrong_score', $question['wrong_score'] ?? 0) ?>" required>
+                    <input type="number" name="wrong_score" class="form-control" value="<?= esc((string) old('wrong_score', $question['wrong_score'] ?? 0, false)) ?>" required>
                 </div>
             </div>
 
             <div class="mb-3">
                 <label class="form-label">Teks Pertanyaan</label>
-                <textarea name="question_text" rows="4" class="form-control" required><?= old('question_text', $question['question_text'] ?? '') ?></textarea>
+                <textarea name="question_text" rows="4" class="form-control" required><?= esc((string) old('question_text', $question['question_text'] ?? '', false)) ?></textarea>
             </div>
 
             <h6 class="fw-bold mt-4 mb-2">Opsi Jawaban (A–E)</h6>
@@ -90,7 +90,7 @@
                                 <td class="text-center fw-bold"><?= $label ?></td>
                                 <td>
                                     <input type="text" name="option_text[<?= $label ?>]" class="form-control form-control-sm"
-                                           value="<?= old("option_text.$label", $opt['option_text'] ?? '') ?>" required>
+                                           value="<?= esc((string) old("option_text.$label", $opt['option_text'] ?? '', false)) ?>" required>
                                 </td>
                                 <td class="text-center fixed-col">
                                     <input type="radio" name="correct_option" value="<?= $label ?>"
@@ -99,7 +99,7 @@
                                 <td class="scale-col">
                                     <input type="number" name="option_weight[<?= $label ?>]" min="0" max="5"
                                            class="form-control form-control-sm"
-                                           value="<?= old("option_weight.$label", $opt['score_weight'] ?? 1) ?>">
+                                           value="<?= esc((string) old("option_weight.$label", $opt['score_weight'] ?? 1, false)) ?>">
                                 </td>
                             </tr>
                         <?php endforeach; ?>
@@ -109,10 +109,11 @@
 
             <div class="mb-3">
                 <label class="form-label">Pembahasan Soal</label>
-                <textarea name="explanation" rows="3" class="form-control"><?= old('explanation', $question['explanation'] ?? '') ?></textarea>
+                <textarea name="explanation" rows="3" class="form-control"><?= esc((string) old('explanation', $question['explanation'] ?? '', false)) ?></textarea>
             </div>
 
             <div class="form-check mb-3">
+                <input type="hidden" name="is_active" value="0">
                 <input class="form-check-input" type="checkbox" name="is_active" value="1" id="isActiveCheck"
                     <?= (int) old('is_active', $question['is_active'] ?? 1) === 1 ? 'checked' : '' ?>>
                 <label class="form-check-label" for="isActiveCheck">Soal Aktif</label>

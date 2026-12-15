@@ -120,9 +120,9 @@ class PdfQuestionParserService
             $durationMinutes = max(1, (int) $mDur[1]);
         }
 
-        // Cari heading bagian Kunci Jawaban / Rekapitulasi (mendukung awalan A./B./C./D. atau BAGIAN I/II/III/IV)
+        // Cari heading bagian Kunci Jawaban / Rekapitulasi (mendukung awalan A./B./C./D. atau BAGIAN I/II/III/IV serta akhiran seksi)
         $splitPos   = null;
-        $splitRegex = '/^\s*(?:(?:[A-Z]\.|BAGIAN\s+[IVX0-9]+\s*[-–])\s*)?(?:(?:Rekap(?:itulasi)?\s+)?Kunci\s+Jawaban(?:\s+(?:dan|&)\s+Pembahasan)?(?:\s+Paket\s+\d+)?|Pembahasan\s+Lengkap)\s*$/im';
+        $splitRegex = '/^\s*(?:(?:[A-Z]\.|BAGIAN\s+[IVX0-9]+\s*[-–])\s*)?(?:(?:Rekap(?:itulasi)?\s+)?Kunci\s+Jawaban(?:\s+(?:dan|&)\s+Pembahasan(?:\s+Lengkap)?)?|Pembahasan\s+Lengkap)(?:\s*[-–:(].{0,60}|\s+(?:Paket\s+\d+|TWK|TIU|TKP|SKD)[^\n]{0,40})?\s*$/im';
         if (preg_match($splitRegex, $text, $mSplit, PREG_OFFSET_CAPTURE)) {
             $splitPos = (int) $mSplit[0][1];
         }
@@ -175,16 +175,26 @@ class PdfQuestionParserService
         $questions             = [];
         $currentQ              = null;
         $currentOptLabel       = null;
+        $hasOptInCurrent       = false;
+        $inStemList            = false;
         $inIntro               = true;
         $sharedOptions         = [];
         $capturingSharedOption = false;
+        $qSectionIdx           = 0;
+        $lastQNum              = 0;
 
-        $flushQuestion = function () use (&$currentQ, &$questions, $parsedAnswers, &$sharedOptions): void {
+        $flushQuestion = function () use (&$currentQ, &$questions, $parsedAnswers, &$sharedOptions, &$hasOptInCurrent, &$inStemList): void {
             if ($currentQ === null) {
                 return;
             }
-            $num       = $currentQ['number'];
-            $ansInfo   = $parsedAnswers[$num] ?? null;
+            $num       = (int) $currentQ['number'];
+            $cat       = (string) ($currentQ['category_code'] ?? '');
+            $secIdx    = (int) ($currentQ['_sec_idx'] ?? 0);
+            unset($currentQ['_sec_idx']);
+
+            $ansInfo   = ($cat !== '' ? ($parsedAnswers['by_cat'][$cat][$num] ?? null) : null)
+                ?? ($parsedAnswers['by_sec'][$secIdx][$num] ?? null)
+                ?? ($parsedAnswers['flat'][$num] ?? null);
             $keyLetter = $ansInfo['key'] ?? '';
 
             $currentQ['question_text']  = $this->cleanMathText(trim($currentQ['question_text']));
@@ -217,7 +227,9 @@ class PdfQuestionParserService
             if ($currentQ['question_text'] !== '') {
                 $questions[] = $currentQ;
             }
-            $currentQ = null;
+            $currentQ        = null;
+            $hasOptInCurrent = false;
+            $inStemList      = false;
         };
 
         $knownSubPattern = '/^(?:(?:[A-Z]\.\s*)?|(?:Sub\s*-?\s*Materi|Materi|Subtes)\s*:\s*)('
@@ -380,16 +392,41 @@ class PdfQuestionParserService
                 continue;
             }
 
-            // Deteksi awal soal baru: "12. Teks pertanyaan..." atau "94." (lanjutan di baris berikutnya)
+            // Deteksi awal soal baru atau daftar pernyataan bernomor di dalam batang soal
             if (preg_match('/^(\d{1,3})\.(?:\s+(.+))?$/', $line, $mQ)) {
+                $qNum = (int) $mQ[1];
+                $isStemNumberedItem = $currentQ !== null
+                    && ! $hasOptInCurrent
+                    && $sharedOptions === []
+                    && trim($currentQ['question_text']) !== ''
+                    && (
+                        $inStemList
+                        || $qNum === 1
+                        || ($qNum < (int) $currentQ['number'] && $qNum <= 10)
+                        || ($qNum <= 5 && preg_match('/:\s*$/', trim($currentQ['question_text'])) === 1)
+                    );
+
+                if ($isStemNumberedItem) {
+                    $inStemList = true;
+                    $currentQ['question_text'] .= "\n" . $line;
+                    continue;
+                }
+
                 $inIntro               = false;
                 $capturingSharedOption = false;
                 $flushQuestion();
 
-                $qNum            = (int) $mQ[1];
+                if ($lastQNum >= 5 && $qNum === 1) {
+                    $qSectionIdx++;
+                }
+                $lastQNum = $qNum;
+
                 $currentOptLabel = null;
+                $hasOptInCurrent = false;
+                $inStemList      = false;
                 $currentQ        = [
                     'number'        => $qNum,
+                    '_sec_idx'      => $qSectionIdx,
                     'category_code' => $currentCategory,
                     'sub_category'  => $currentSubCategory,
                     'difficulty'    => $currentDifficulty,
@@ -409,6 +446,8 @@ class PdfQuestionParserService
             // Deteksi opsi jawaban: "A. Teks opsi..."
             if ($currentQ !== null && preg_match('/^([A-E])\.\s*(.+)$/', $line, $mOpt)) {
                 $currentOptLabel = $mOpt[1];
+                $hasOptInCurrent = true;
+                $inStemList      = false;
                 $currentQ['options'][$currentOptLabel] = $mOpt[2];
                 continue;
             }
@@ -431,41 +470,84 @@ class PdfQuestionParserService
     }
 
     /**
-     * Parse semua variasi bagian Kunci Jawaban, Pembahasan Lengkap, dan Rekapitulasi.
+     * Parse semua variasi bagian Kunci Jawaban, Pembahasan Lengkap, dan Rekapitulasi
+     * dengan isolasi per kategori (TWK/TIU/TKP) dan per seksi apabila penomoran diulang dari 1.
      *
-     * @return array<int, array{key: string, explanation: string}>
+     * @return array{
+     *     by_cat: array<string, array<int, array{key: string, explanation: string}>>,
+     *     by_sec: array<int, array<int, array{key: string, explanation: string}>>,
+     *     flat: array<int, array{key: string, explanation: string}>
+     * }
      */
     private function parseAnswersSection(string $text): array
     {
+        $empty = ['by_cat' => [], 'by_sec' => [], 'flat' => []];
         if (trim($text) === '') {
-            return [];
+            return $empty;
         }
 
-        $answers           = [];
+        $byCat             = [];
+        $bySec             = [];
+        $flat              = [];
         $lines             = explode("\n", $text);
+        $currentCat        = null;
+        $currentSecIdx     = 0;
+        $inPembahasanPass  = false;
+        $lastSeenNum       = 0;
         $currentNum        = null;
+        $currentTargetCat  = null;
+        $currentTargetSec  = 0;
         $pendingNum        = null;
         $pendingRangeStart = null;
         $stopped           = false;
 
-        $setAnswer = static function (int $num, string $key, string $explanation = '', bool $overwriteExp = true) use (&$answers): void {
-            $key = strtoupper(trim($key));
-            if ($key === '') {
-                return;
-            }
-            if (! isset($answers[$num])) {
-                $answers[$num] = [
+        $writeBucket = static function (array &$bucket, int $num, string $key, string $explanation, bool $overwriteExp): void {
+            if (! isset($bucket[$num])) {
+                $bucket[$num] = [
                     'key'         => $key,
                     'explanation' => $explanation,
                 ];
                 return;
             }
-            if ($answers[$num]['key'] === '') {
-                $answers[$num]['key'] = $key;
+            if ($bucket[$num]['key'] === '') {
+                $bucket[$num]['key'] = $key;
             }
-            if ($explanation !== '' && ($overwriteExp || $answers[$num]['explanation'] === '')) {
-                $answers[$num]['explanation'] = $explanation;
+            if ($explanation !== '' && ($overwriteExp || $bucket[$num]['explanation'] === '')) {
+                $bucket[$num]['explanation'] = $explanation;
             }
+        };
+
+        $setAnswer = static function (int $num, string $key, string $explanation = '', bool $overwriteExp = true) use (
+            &$byCat,
+            &$bySec,
+            &$flat,
+            &$currentCat,
+            &$currentSecIdx,
+            &$inPembahasanPass,
+            &$lastSeenNum,
+            &$currentTargetCat,
+            &$currentTargetSec,
+            $writeBucket
+        ): void {
+            $key = strtoupper(trim($key));
+            if ($key === '') {
+                return;
+            }
+
+            if ($currentCat === null && $lastSeenNum >= 5 && $num === 1) {
+                $currentSecIdx = $inPembahasanPass ? 0 : ($currentSecIdx + 1);
+            }
+            $lastSeenNum      = $num;
+            $currentTargetCat = $currentCat;
+            $currentTargetSec = $currentSecIdx;
+
+            if ($currentCat !== null) {
+                $byCat[$currentCat] ??= [];
+                $writeBucket($byCat[$currentCat], $num, $key, $explanation, $overwriteExp);
+            }
+            $bySec[$currentSecIdx] ??= [];
+            $writeBucket($bySec[$currentSecIdx], $num, $key, $explanation, $overwriteExp);
+            $writeBucket($flat, $num, $key, $explanation, $overwriteExp);
         };
 
         foreach ($lines as $rawLine) {
@@ -487,8 +569,40 @@ class PdfQuestionParserService
                 continue;
             }
 
+            // Deteksi pergantian blok kategori (TWK / TIU / TKP) di bagian kunci jawaban atau pembahasan
+            if (preg_match('/^(?:(?:[A-Z]\.|BAGIAN\s+[IVX0-9]+\s*[-–])\s*)?(?:Kunci(?:\s+Jawaban)?\s+)?(TWK|TIU|TKP)(?:\s*(?:[-–:(].*|$))?$/i', $line, $mAnsCat)) {
+                $currentCat        = strtoupper($mAnsCat[1]);
+                $lastSeenNum       = 0;
+                $currentNum        = null;
+                $pendingNum        = null;
+                $pendingRangeStart = null;
+                continue;
+            }
+            if (preg_match('/^(?:(?:[A-Z]\.|BAGIAN\s+[IVX0-9]+\s*[-–])\s*)?(?:Kunci(?:\s+Jawaban)?\s+)?(Tes\s+Wawasan\s+Kebangsaan|Tes\s+Intelegens(?:ia|i)\s+Umum|Tes\s+Karakteristik\s+Pribadi)(?:\s*(?:[-–:(].{0,40}|$))?$/i', $line, $mFullCat)) {
+                $fullLower = strtolower($mFullCat[1]);
+                $currentCat = str_contains($fullLower, 'wawasan')
+                    ? 'TWK'
+                    : (str_contains($fullLower, 'karakteristik') ? 'TKP' : 'TIU');
+                $lastSeenNum       = 0;
+                $currentNum        = null;
+                $pendingNum        = null;
+                $pendingRangeStart = null;
+                continue;
+            }
+
+            // Deteksi masuk blok Pembahasan Lengkap setelah blok rekapitulasi kunci
+            if (preg_match('/^(?:(?:[A-Z]\.|BAGIAN\s+[IVX0-9]+\s*[-–])\s*)?Pembahasan\s+Lengkap\b/i', $line)) {
+                $inPembahasanPass  = true;
+                $currentSecIdx     = 0;
+                $lastSeenNum       = 0;
+                $currentNum        = null;
+                $pendingNum        = null;
+                $pendingRangeStart = null;
+                continue;
+            }
+
             // Abaikan header bagian kunci jawaban, sub-pembahasan, kotak tips/rumus, dan catatan koreksi
-            if (preg_match('/^(?:(?:[A-Z]\.|BAGIAN\s+[IVX0-9]+\s*[-–])\s*(?:Kunci|Pembahasan|Rekap)|(?:Rekap(?:itulasi)?\s+)?Kunci\s+Jawaban|Pembahasan\s+Lengkap|\d{1,3}\.\s*Pembahasan\b|No\.\s*(?:Kunci|Jawaban)|Berikut\s+(?:kunci\s+jawaban|pembahasan)|Untuk\s+memudahkan\s+pemeriksaan|Bagian\s+ini\s+sengaja|Kerjakan\s+seluruh|Catatan\s+(?:koreksi|penting)|(?:TWK|TIU|TKP)\s*[\(\d]|Verbal$|Numerik$|Figural|Pilihan\s+di\s+bawah|tetap\s+dapat\s+memperoleh|Tips(?:\s+TIU)?\s*:|Rumus(?:\s+penting|\s+skala|\s+peluang|\s+wajib)?\s*:|Materi\s+yang\s+harus|Bangun\s+datar\s+Rumus|Keterangan\s*:|Saran\s*:|Nomor\s+\d+\s*(?:dan\s+\d+)?\s*:)/i', $line)) {
+            if (preg_match('/^(?:(?:[A-Z]\.|BAGIAN\s+[IVX0-9]+\s*[-–])\s*(?:Kunci|Pembahasan|Rekap)|(?:Rekap(?:itulasi)?\s+)?Kunci\s+Jawaban|\d{1,3}\.\s*Pembahasan\b|No\.\s*(?:Kunci|Jawaban)|Berikut\s+(?:kunci\s+jawaban|pembahasan)|Untuk\s+memudahkan\s+pemeriksaan|Bagian\s+ini\s+sengaja|Kerjakan\s+seluruh|Catatan\s+(?:koreksi|penting)|(?:TWK|TIU|TKP)\s*[\(\d]|Verbal$|Numerik$|Figural|Pilihan\s+di\s+bawah|tetap\s+dapat\s+memperoleh|Tips(?:\s+TIU)?\s*:|Rumus(?:\s+penting|\s+skala|\s+peluang|\s+wajib)?\s*:|Materi\s+yang\s+harus|Bangun\s+datar\s+Rumus|Keterangan\s*:|Saran\s*:|Nomor\s+\d+\s*(?:dan\s+\d+)?\s*:)/i', $line)) {
                 $currentNum        = null;
                 $pendingNum        = null;
                 $pendingRangeStart = null;
@@ -589,17 +703,47 @@ class PdfQuestionParserService
                 if (preg_match('/^Versi\s+revisi\s+soal/i', $line)) {
                     continue;
                 }
-                $existing = $answers[$currentNum]['explanation'] ?? '';
-                $answers[$currentNum]['explanation'] = $existing === '' ? $line : ($existing . ' ' . $line);
+                if ($currentTargetCat !== null && isset($byCat[$currentTargetCat][$currentNum])) {
+                    $existingCat = $byCat[$currentTargetCat][$currentNum]['explanation'] ?? '';
+                    $byCat[$currentTargetCat][$currentNum]['explanation'] = $existingCat === '' ? $line : ($existingCat . ' ' . $line);
+                }
+                if (isset($bySec[$currentTargetSec][$currentNum])) {
+                    $existingSec = $bySec[$currentTargetSec][$currentNum]['explanation'] ?? '';
+                    $bySec[$currentTargetSec][$currentNum]['explanation'] = $existingSec === '' ? $line : ($existingSec . ' ' . $line);
+                }
+                if (isset($flat[$currentNum])) {
+                    $existingFlat = $flat[$currentNum]['explanation'] ?? '';
+                    $flat[$currentNum]['explanation'] = $existingFlat === '' ? $line : ($existingFlat . ' ' . $line);
+                }
             }
         }
 
         // Bersihkan notasi LaTeX pada seluruh pembahasan
-        foreach ($answers as &$ans) {
+        foreach ($byCat as &$catMap) {
+            foreach ($catMap as &$ans) {
+                $ans['explanation'] = $this->cleanMathText($ans['explanation']);
+            }
+            unset($ans);
+        }
+        unset($catMap);
+
+        foreach ($bySec as &$secMap) {
+            foreach ($secMap as &$ans) {
+                $ans['explanation'] = $this->cleanMathText($ans['explanation']);
+            }
+            unset($ans);
+        }
+        unset($secMap);
+
+        foreach ($flat as &$ans) {
             $ans['explanation'] = $this->cleanMathText($ans['explanation']);
         }
         unset($ans);
 
-        return $answers;
+        return [
+            'by_cat' => $byCat,
+            'by_sec' => $bySec,
+            'flat'   => $flat,
+        ];
     }
 }

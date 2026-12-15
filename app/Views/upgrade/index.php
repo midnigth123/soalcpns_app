@@ -49,10 +49,10 @@ $useMidtrans = ($gatewayMode === 'midtrans');
     <div class="card-body p-4 d-flex align-items-center justify-content-between flex-wrap gap-3">
         <div>
             <span class="badge rounded-pill bg-warning text-dark px-3 py-2 mb-2">
-                <i class="bi bi-patch-check-fill me-1"></i> AKUN PREMIUM AKTIF
+                <i class="bi bi-patch-check-fill me-1"></i> AKUN PREMIUM LIFETIME AKTIF
             </span>
-            <h4 class="fw-bold mb-1">Seluruh Fitur &amp; Paket Try Out Sudah Terbuka!</h4>
-            <p class="mb-0 text-white-50">Anda bebas mengerjakan semua paket Try Out SKD (TWK, TIU, TKP) dan seluruh paket latihan sub-materi.</p>
+            <h4 class="fw-bold mb-1">Seluruh Fitur &amp; Paket Try Out Sudah Terbuka Selamanya!</h4>
+            <p class="mb-0 text-white-50">Akses Premium Anda aktif seumur hidup (Lifetime). Bebas mengerjakan seluruh paket Try Out SKD (TWK, TIU, TKP) dan seluruh latihan sub-materi tanpa biaya tambahan.</p>
         </div>
         <a href="<?= site_url('tryout') ?>" class="btn btn-warning fw-bold px-4">Mulai Try Out Sekarang &rarr;</a>
     </div>
@@ -79,13 +79,14 @@ $useMidtrans = ($gatewayMode === 'midtrans');
                 <div class="p-4 rounded-4 border border-2 border-success" style="background: #f0fdfa;">
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <span class="fw-bold text-primary fs-5">Premium All-Access</span>
-                        <span class="badge bg-warning text-dark">AKTIVASI PENUH</span>
+                        <span class="badge bg-warning text-dark">LIFETIME</span>
                     </div>
                     <div class="fs-2 fw-bold text-dark mb-2">
                         Rp<?= number_format($price, 0, ',', '.') ?>
-                        <span class="fs-6 fw-normal text-muted">/ sekali bayar</span>
+                        <span class="fs-6 fw-normal text-muted">/ sekali bayar (Lifetime)</span>
                     </div>
                     <ul class="small text-dark mb-0 ps-3 lh-lg">
+                        <li><strong>Aktif Selamanya (Lifetime)</strong> &mdash; bayar sekali, tanpa langganan bulanan</li>
                         <li>Buka <strong><?= esc($premiumCount) ?>+ Paket Try Out &amp; Latihan Lengkap</strong></li>
                         <li>Akses penuh materi <strong>TWK, TIU, &amp; TKP</strong> berbobot CAT BKN (1&ndash;5)</li>
                         <li>Pembahasan lengkap &amp; Papan Peringkat Nasional</li>
@@ -337,9 +338,10 @@ $useMidtrans = ($gatewayMode === 'midtrans');
                                                 Bayar
                                             </button>
                                         <?php endif; ?>
-                                        <a href="<?= site_url('upgrade/check/' . urlencode($ord['order_code'])) ?>" class="btn btn-sm btn-outline-primary">
-                                            Cek Status
-                                        </a>
+                                        <form action="<?= site_url('upgrade/check/' . urlencode($ord['order_code'])) ?>" method="post" class="d-inline">
+                                            <?= csrf_field() ?>
+                                            <button type="submit" class="btn btn-sm btn-outline-primary">Cek Status</button>
+                                        </form>
                                     </div>
                                 <?php else: ?>
                                     <span class="small text-muted">-</span>
@@ -371,12 +373,23 @@ document.addEventListener('DOMContentLoaded', () => {
         feedbackEl.textContent = msg;
     };
 
+    const getCsrfHeaders = () => {
+        const headers = {
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+        };
+        if (csrfTokenMeta && csrfHeaderMeta) {
+            headers[csrfHeaderMeta.getAttribute('content') || 'X-CSRF-TOKEN'] = csrfTokenMeta.getAttribute('content') || '';
+        }
+        return headers;
+    };
+
     const verifyOrderStatus = async (orderCode) => {
         showFeedback('Memverifikasi status pembayaran ke server Midtrans...', 'info');
         try {
             const res = await fetch(`<?= site_url('upgrade/check/') ?>${encodeURIComponent(orderCode)}`, {
-                method: 'GET',
-                headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                method: 'POST',
+                headers: getCsrfHeaders(),
             });
             const data = await res.json();
             if (data.csrf_hash && csrfTokenMeta) csrfTokenMeta.setAttribute('content', data.csrf_hash);
@@ -387,7 +400,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 showFeedback(`Status saat ini: ${data.gateway_status || data.status}. Jika baru saja transfer, klik "Cek Status" beberapa detik lagi.`, 'warning');
             }
         } catch (err) {
-            window.location.href = `<?= site_url('upgrade/check/') ?>${encodeURIComponent(orderCode)}`;
+            const fallbackForm = document.createElement('form');
+            fallbackForm.method = 'POST';
+            fallbackForm.action = `<?= site_url('upgrade/check/') ?>${encodeURIComponent(orderCode)}`;
+            const csrfInput = document.createElement('input');
+            csrfInput.type = 'hidden';
+            csrfInput.name = '<?= esc(csrf_token()) ?>';
+            csrfInput.value = csrfTokenMeta ? (csrfTokenMeta.getAttribute('content') || '') : '';
+            fallbackForm.appendChild(csrfInput);
+            document.body.appendChild(fallbackForm);
+            fallbackForm.submit();
         }
     };
 
@@ -439,17 +461,9 @@ document.addEventListener('DOMContentLoaded', () => {
             payBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Menghubungkan ke Midtrans...';
 
             try {
-                const headers = {
-                    'Accept': 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest',
-                };
-                if (csrfTokenMeta && csrfHeaderMeta) {
-                    headers[csrfHeaderMeta.getAttribute('content') || 'X-CSRF-TOKEN'] = csrfTokenMeta.getAttribute('content') || '';
-                }
-
                 const res = await fetch('<?= site_url('upgrade/pay') ?>', {
                     method: 'POST',
-                    headers,
+                    headers: getCsrfHeaders(),
                 });
                 const data = await res.json();
                 if (data.csrf_hash && csrfTokenMeta) {

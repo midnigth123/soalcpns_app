@@ -120,7 +120,13 @@ $webhookUrl  = site_url('payment/webhook/midtrans');
 
 <!-- Daftar Pengajuan Pembayaran -->
 <div class="card">
-    <div class="card-header fw-bold">Daftar Transaksi &amp; Konfirmasi Pembayaran</div>
+    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span class="fw-bold">Daftar Transaksi &amp; Konfirmasi Pembayaran</span>
+        <form method="get" class="d-flex gap-2" style="max-width: 320px; width: 100%;">
+            <input type="text" name="q" class="form-control form-control-sm" placeholder="Cari kode order, nama, email..." value="<?= esc($orderSearch ?? '') ?>">
+            <button type="submit" class="btn btn-sm btn-outline-primary flex-shrink-0">Cari</button>
+        </form>
+    </div>
     <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
             <thead>
@@ -209,6 +215,12 @@ $webhookUrl  = site_url('payment/webhook/midtrans');
             </tbody>
         </table>
     </div>
+    <?php if (isset($ordersPager) && $ordersPager->getPageCount() > 1): ?>
+        <div class="card-footer bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
+            <small class="text-muted">Halaman <?= esc($ordersPager->getCurrentPage()) ?> dari <?= esc($ordersPager->getPageCount()) ?> (Total <?= esc($ordersPager->getTotal()) ?> transaksi)</small>
+            <div><?= $ordersPager->links() ?></div>
+        </div>
+    <?php endif; ?>
 </div>
 <?= $this->endSection() ?>
 
