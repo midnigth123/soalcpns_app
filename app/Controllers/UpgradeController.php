@@ -196,10 +196,18 @@ class UpgradeController extends BaseController
             ]);
         } catch (Throwable $e) {
             $orderModel->delete((int) $orderId);
+            log_message('error', 'Midtrans createSnapTransaction failed for {order}: {msg}', [
+                'order' => $orderCode,
+                'msg'   => $e->getMessage(),
+            ]);
+
+            $publicMsg = session()->get('user_role') === 'admin'
+                ? $e->getMessage()
+                : 'Gagal memulai transaksi Midtrans. Silakan coba lagi atau hubungi Administrator untuk memeriksa konfigurasi Midtrans.';
 
             return $this->response->setStatusCode(502)->setJSON([
                 'status'    => 'error',
-                'message'   => 'Gagal memulai transaksi Midtrans. Silakan coba lagi atau periksa konfigurasi gateway.',
+                'message'   => $publicMsg,
                 'csrf_hash' => csrf_hash(),
             ]);
         }
