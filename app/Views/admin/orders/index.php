@@ -61,9 +61,25 @@ $webhookUrl  = site_url('payment/webhook/midtrans');
                     </div>
                     <div class="col-md-6">
                         <label class="form-label small fw-semibold text-secondary">Midtrans Server Key</label>
-                        <input type="password" name="midtrans_server_key" class="form-control font-mono-timer"
-                               placeholder="<?= ! empty($settings['midtrans_server_key']) ? '•••••••• tersimpan (kosongkan jika tidak diganti)' : 'SB-Mid-server-xxxxxx atau Mid-server-xxxxxx' ?>"
-                               value="">
+                        <?php
+                        $savedServerKey   = trim((string) ($settings['midtrans_server_key'] ?? ''));
+                        $hasSavedServer   = $savedServerKey !== '';
+                        $validServerPref  = $hasSavedServer && (bool) preg_match('/^(SB-)?Mid-server-/i', $savedServerKey);
+                        ?>
+                        <div class="input-group">
+                            <input type="password" name="midtrans_server_key" id="midtransServerKeyInput" class="form-control font-mono-timer"
+                                   autocomplete="new-password" data-lpignore="true"
+                                   placeholder="<?= $validServerPref ? '•••••••• tersimpan (kosongkan jika tidak diganti)' : 'SB-Mid-server-xxxxxx atau Mid-server-xxxxxx' ?>"
+                                   value="">
+                            <button type="button" class="btn btn-outline-secondary" id="toggleServerKeyBtn" title="Lihat/Sembunyikan Server Key">
+                                <i class="bi bi-eye"></i>
+                            </button>
+                        </div>
+                        <?php if ($hasSavedServer && ! $validServerPref): ?>
+                            <div class="form-text text-danger fw-semibold">
+                                Server Key tersimpan saat ini tidak berformat Midtrans (kemungkinan terisi otomatis oleh password browser). Tempel ulang Server Key asli Anda lalu simpan.
+                            </div>
+                        <?php endif; ?>
                     </div>
                 </div>
                 <div class="small text-muted">
@@ -227,6 +243,19 @@ $webhookUrl  = site_url('payment/webhook/midtrans');
 <?= $this->section('scripts') ?>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
+    const serverKeyInput = document.getElementById('midtransServerKeyInput');
+    const toggleServerKeyBtn = document.getElementById('toggleServerKeyBtn');
+    if (toggleServerKeyBtn && serverKeyInput) {
+        toggleServerKeyBtn.addEventListener('click', () => {
+            const isPwd = serverKeyInput.type === 'password';
+            serverKeyInput.type = isPwd ? 'text' : 'password';
+            const icon = toggleServerKeyBtn.querySelector('i');
+            if (icon) {
+                icon.className = isPwd ? 'bi bi-eye-slash' : 'bi bi-eye';
+            }
+        });
+    }
+
     document.querySelectorAll('.copy-webhook-btn').forEach((btn) => {
         btn.addEventListener('click', async () => {
             try {

@@ -68,13 +68,40 @@ class OrderController extends BaseController
             $newQrisUploaded = true;
         }
 
-        $serverKeyInput = trim((string) ($this->request->getPost('midtrans_server_key') ?? ''));
+        $clientKeyInput     = trim((string) ($this->request->getPost('midtrans_client_key') ?? ''));
+        $serverKeyInput     = trim((string) ($this->request->getPost('midtrans_server_key') ?? ''));
+        $isProd             = $this->request->getPost('midtrans_is_production') ? true : false;
+        $effectiveServerKey = $serverKeyInput !== '' ? $serverKeyInput : (string) ($current['midtrans_server_key'] ?? '');
+
+        if ($serverKeyInput !== '' && ! preg_match('/^(SB-)?Mid-server-/i', $serverKeyInput)) {
+            return redirect()->back()->withInput()->with(
+                'error',
+                'Format Midtrans Server Key tidak valid (harus diawali Mid-server- atau SB-Mid-server-). Pastikan kolom Server Key tidak terisi otomatis oleh password browser.'
+            );
+        }
+
+        if ((string) $this->request->getPost('gateway_mode') === 'midtrans' && $clientKeyInput !== '' && $effectiveServerKey !== '') {
+            if (! preg_match('/^(SB-)?Mid-server-/i', $effectiveServerKey)) {
+                return redirect()->back()->withInput()->with(
+                    'error',
+                    'Server Key yang tersimpan sebelumnya tidak valid. Silakan tempel ulang Midtrans Server Key asli Anda.'
+                );
+            }
+            $clientIsSandbox = stripos($clientKeyInput, 'SB-') === 0;
+            $serverIsSandbox = stripos($effectiveServerKey, 'SB-') === 0;
+            if ($clientIsSandbox !== $serverIsSandbox || $clientIsSandbox === $isProd) {
+                return redirect()->back()->withInput()->with(
+                    'error',
+                    'Mode Production dan awalan Client Key / Server Key Midtrans tidak cocok (Sandbox diawali SB-Mid-, sedangkan Production diawali Mid- tanpa SB-).'
+                );
+            }
+        }
 
         $saved = $settingsSvc->saveSettings([
             'gateway_mode'           => (string) $this->request->getPost('gateway_mode'),
-            'midtrans_is_production' => $this->request->getPost('midtrans_is_production') ? true : false,
-            'midtrans_client_key'    => trim((string) ($this->request->getPost('midtrans_client_key') ?? '')),
-            'midtrans_server_key'    => $serverKeyInput !== '' ? $serverKeyInput : (string) ($current['midtrans_server_key'] ?? ''),
+            'midtrans_is_production' => $isProd,
+            'midtrans_client_key'    => $clientKeyInput,
+            'midtrans_server_key'    => $effectiveServerKey,
             'price'                  => (int) $this->request->getPost('price'),
             'ewallet_number'         => trim((string) ($this->request->getPost('ewallet_number') ?? $current['ewallet_number'])),
             'ewallet_name'           => trim((string) ($this->request->getPost('ewallet_name') ?? $current['ewallet_name'])),
