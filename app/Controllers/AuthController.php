@@ -34,9 +34,19 @@ class AuthController extends BaseController
             'email'    => 'required|valid_email',
             'password' => 'required|min_length[6]',
         ];
+        $messages = [
+            'email' => [
+                'required'    => 'Alamat email wajib diisi.',
+                'valid_email' => 'Format alamat email tidak valid.',
+            ],
+            'password' => [
+                'required'   => 'Kata sandi wajib diisi.',
+                'min_length' => 'Kata sandi minimal 6 karakter.',
+            ],
+        ];
 
-        if (! $this->validate($rules)) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+        if (! $this->validate($rules, $messages)) {
+            return redirect()->to('/login')->withInput()->with('errors', $this->validator->getErrors());
         }
 
         $email    = trim((string) $this->request->getPost('email'));
@@ -45,14 +55,14 @@ class AuthController extends BaseController
         $throttler   = \Config\Services::throttler();
         $throttleKey = 'login_' . md5($this->request->getIPAddress() . '|' . strtolower($email));
         if ($throttler->check($throttleKey, 10, MINUTE) === false) {
-            return redirect()->back()->withInput()->with('error', 'Terlalu banyak percobaan masuk. Silakan coba lagi dalam 1 menit.');
+            return redirect()->to('/login')->withInput()->with('error', 'Terlalu banyak percobaan masuk. Silakan coba lagi dalam 1 menit.');
         }
 
         $userModel = new UserModel();
         $user      = $userModel->findActiveByEmail($email);
 
         if ($user === null || ! password_verify($password, $user['password_hash'])) {
-            return redirect()->back()->withInput()->with('error', 'Email atau kata sandi tidak sesuai.');
+            return redirect()->to('/login')->withInput()->with('error', 'Email atau kata sandi tidak sesuai.');
         }
 
         session()->regenerate();
@@ -83,7 +93,7 @@ class AuthController extends BaseController
         $throttler   = \Config\Services::throttler();
         $throttleKey = 'register_' . md5($this->request->getIPAddress());
         if ($throttler->check($throttleKey, 10, 300) === false) {
-            return redirect()->back()->withInput()->with('error', 'Terlalu banyak percobaan pendaftaran dari alamat IP Anda. Silakan coba lagi beberapa menit lagi.');
+            return redirect()->to('/register')->withInput()->with('error', 'Terlalu banyak percobaan pendaftaran dari alamat IP Anda. Silakan coba lagi beberapa menit lagi.');
         }
 
         $rules = [
@@ -92,9 +102,29 @@ class AuthController extends BaseController
             'password'         => 'required|min_length[6]',
             'password_confirm' => 'required|matches[password]',
         ];
+        $messages = [
+            'name' => [
+                'required'   => 'Nama lengkap wajib diisi.',
+                'min_length' => 'Nama lengkap minimal 3 karakter.',
+                'max_length' => 'Nama lengkap maksimal 120 karakter.',
+            ],
+            'email' => [
+                'required'    => 'Alamat email wajib diisi.',
+                'valid_email' => 'Format alamat email tidak valid.',
+                'is_unique'   => 'Email ini sudah terdaftar. Silakan masuk atau gunakan email lain.',
+            ],
+            'password' => [
+                'required'   => 'Kata sandi wajib diisi.',
+                'min_length' => 'Kata sandi minimal 6 karakter.',
+            ],
+            'password_confirm' => [
+                'required' => 'Konfirmasi kata sandi wajib diisi.',
+                'matches'  => 'Konfirmasi kata sandi tidak sama.',
+            ],
+        ];
 
-        if (! $this->validate($rules)) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+        if (! $this->validate($rules, $messages)) {
+            return redirect()->to('/register')->withInput()->with('errors', $this->validator->getErrors());
         }
 
         $userModel  = new UserModel();
@@ -107,7 +137,7 @@ class AuthController extends BaseController
         ], true);
 
         if (! $insertedId) {
-            return redirect()->back()->withInput()->with('error', 'Gagal mendaftarkan akun. Silakan coba lagi.');
+            return redirect()->to('/register')->withInput()->with('error', 'Gagal mendaftarkan akun. Silakan coba lagi.');
         }
 
         return redirect()->to('/login')->with('success', 'Registrasi berhasil. Silakan login untuk mulai belajar dan try out.');
