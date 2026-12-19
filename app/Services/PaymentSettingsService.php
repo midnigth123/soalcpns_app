@@ -19,6 +19,7 @@ class PaymentSettingsService
             'midtrans_client_key'   => (string) env('MIDTRANS_CLIENT_KEY', ''),
             'midtrans_server_key'   => (string) env('MIDTRANS_SERVER_KEY', ''),
             'price'                 => 49000,
+            'plan_30d_price'        => 25000,
             'ewallet_number'        => '082283148034',
             'ewallet_name'          => 'CAT CPNS Admin',
             'ewallet_channels'      => 'ShopeePay, DANA, OVO',

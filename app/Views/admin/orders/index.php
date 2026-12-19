@@ -29,18 +29,23 @@ $webhookUrl  = site_url('payment/webhook/midtrans');
             <?= csrf_field() ?>
 
             <div class="row g-3 mb-4">
-                <div class="col-md-4">
+                <div class="col-md-3">
                     <label class="form-label small fw-semibold text-secondary">Mode Pembayaran Utama</label>
                     <select name="gateway_mode" id="gatewayModeSelect" class="form-select">
                         <option value="midtrans" <?= $gatewayMode === 'midtrans' ? 'selected' : '' ?>>Otomatis via Midtrans (QRIS, E-Wallet, VA &bull; Tanpa Upload Bukti)</option>
                         <option value="manual" <?= $gatewayMode === 'manual' ? 'selected' : '' ?>>Manual (Transfer E-Wallet + Kode Unik)</option>
                     </select>
                 </div>
-                <div class="col-md-4">
-                    <label class="form-label small fw-semibold text-secondary">Harga Premium (Rp)</label>
+                <div class="col-md-3">
+                    <label class="form-label small fw-semibold text-secondary">Harga Lifetime (Rp)</label>
                     <input type="number" name="price" class="form-control" min="1000" value="<?= esc($settings['price']) ?>" required>
                 </div>
-                <div class="col-md-4 d-flex align-items-end">
+                <div class="col-md-3">
+                    <label class="form-label small fw-semibold text-secondary">Harga Paket 30 Hari (Rp)</label>
+                    <input type="number" name="plan_30d_price" class="form-control" min="0" value="<?= esc($settings['plan_30d_price'] ?? 25000) ?>">
+                    <div class="form-text m-0">Isi 0 jika hanya menjual paket Lifetime.</div>
+                </div>
+                <div class="col-md-3 d-flex align-items-end">
                     <div class="form-check form-switch mb-2">
                         <input class="form-check-input" type="checkbox" name="midtrans_is_production" value="1" id="midtransProdCheck" <?= $isProd ? 'checked' : '' ?>>
                         <label class="form-check-label fw-semibold" for="midtransProdCheck">Mode Production (Live Midtrans)</label>
@@ -276,8 +281,12 @@ $webhookUrl  = site_url('payment/webhook/midtrans');
                             <td class="small">
                                 <div><?= esc($ord['payment_method']) ?></div>
                                 <strong>Rp<?= number_format((int) $ord['amount'], 0, ',', '.') ?></strong>
+                                <span class="badge bg-light text-dark border ms-1"><?= ($ord['plan_type'] ?? 'lifetime') === '30d' ? '30 Hari' : 'Lifetime' ?></span>
                                 <?php if (! empty($ord['voucher_code'])): ?>
                                     <div><span class="badge bg-success-subtle text-success-emphasis">Voucher: <?= esc($ord['voucher_code']) ?> (-Rp<?= number_format((int) ($ord['discount_amount'] ?? 0), 0, ',', '.') ?>)</span></div>
+                                <?php endif; ?>
+                                <?php if (! empty($ord['referral_commission']) && (int) $ord['referral_commission'] > 0): ?>
+                                    <div><span class="badge bg-info-subtle text-info-emphasis">Komisi Ref: Rp<?= number_format((int) $ord['referral_commission'], 0, ',', '.') ?></span></div>
                                 <?php endif; ?>
                             </td>
                             <td class="small text-muted">

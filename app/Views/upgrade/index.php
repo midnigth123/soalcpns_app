@@ -48,11 +48,12 @@ $useMidtrans = ($gatewayMode === 'midtrans');
 <div class="card hero-cpns text-white mb-4">
     <div class="card-body p-4 d-flex align-items-center justify-content-between flex-wrap gap-3">
         <div>
-            <span class="badge rounded-pill bg-warning text-dark px-3 py-2 mb-2">
-                <i class="bi bi-patch-check-fill me-1"></i> AKUN PREMIUM LIFETIME AKTIF
+                    <span class="badge rounded-pill bg-warning text-dark px-3 py-2 mb-2">
+                <i class="bi bi-patch-check-fill me-1"></i>
+                <?= ! empty($user['premium_until']) ? ('AKUN PREMIUM AKTIF s.d. ' . esc(date('d M Y', strtotime((string) $user['premium_until'])))) : 'AKUN PREMIUM LIFETIME AKTIF' ?>
             </span>
-            <h4 class="fw-bold mb-1">Seluruh Fitur &amp; Paket Try Out Sudah Terbuka Selamanya!</h4>
-            <p class="mb-0 text-white-50">Akses Premium Anda aktif seumur hidup (Lifetime). Bebas mengerjakan seluruh paket Try Out SKD (TWK, TIU, TKP) dan seluruh latihan sub-materi tanpa biaya tambahan.</p>
+            <h4 class="fw-bold mb-1">Seluruh Fitur &amp; Paket Try Out Sudah Terbuka!</h4>
+            <p class="mb-0 text-white-50">Bebas mengerjakan seluruh paket Try Out SKD (TWK, TIU, TKP) dan seluruh latihan sub-materi. Ajak teman lewat kode referral Anda di <a href="<?= site_url('profile') ?>" class="text-warning fw-semibold">halaman Profil</a>.</p>
         </div>
         <a href="<?= site_url('tryout') ?>" class="btn btn-warning fw-bold px-4">Mulai Try Out Sekarang &rarr;</a>
     </div>
@@ -110,6 +111,32 @@ $useMidtrans = ($gatewayMode === 'midtrans');
                 <?php endif; ?>
             </div>
             <div class="card-body p-4">
+                <!-- Pemilih Paket Durasi (jika Paket 30 Hari diaktifkan) -->
+                <?php if (($plan30dPrice ?? 0) > 0): ?>
+                    <div class="row g-2 mb-3">
+                        <div class="col-6">
+                            <a href="<?= site_url('upgrade?plan=lifetime') ?>"
+                               class="d-block p-3 rounded-3 border text-decoration-none <?= ($selectedPlan ?? 'lifetime') === 'lifetime' ? 'border-success bg-success-subtle text-dark' : 'bg-white text-secondary' ?>">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <span class="fw-bold small">Lifetime</span>
+                                    <span class="badge bg-warning text-dark">Hemat</span>
+                                </div>
+                                <div class="fw-bold font-mono-timer">Rp<?= number_format((int) ($lifetimePrice ?? $price), 0, ',', '.') ?></div>
+                            </a>
+                        </div>
+                        <div class="col-6">
+                            <a href="<?= site_url('upgrade?plan=30d') ?>"
+                               class="d-block p-3 rounded-3 border text-decoration-none <?= ($selectedPlan ?? 'lifetime') === '30d' ? 'border-primary bg-primary-subtle text-dark' : 'bg-white text-secondary' ?>">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <span class="fw-bold small">Intensif 30 Hari</span>
+                                    <span class="badge bg-info-subtle text-info-emphasis">Fleksibel</span>
+                                </div>
+                                <div class="fw-bold font-mono-timer">Rp<?= number_format((int) $plan30dPrice, 0, ',', '.') ?></div>
+                            </a>
+                        </div>
+                    </div>
+                <?php endif; ?>
+
                 <!-- Kode Voucher Promo -->
                 <div class="p-3 rounded-3 border mb-3" style="background: #f8fafc;">
                     <?php if (! empty($appliedVoucher)): ?>
@@ -268,6 +295,7 @@ $useMidtrans = ($gatewayMode === 'midtrans');
                     <form action="<?= site_url('upgrade/submit') ?>" method="post" enctype="multipart/form-data">
                         <?= csrf_field() ?>
                         <input type="hidden" name="payment_method" id="paymentMethodInput" value="ShopeePay (<?= esc($settings['ewallet_number']) ?>)">
+                        <input type="hidden" name="plan_type" value="<?= esc($selectedPlan ?? 'lifetime') ?>">
                         <div class="mb-3">
                             <label class="form-label small fw-semibold text-secondary">Upload Bukti Pembayaran (JPG / PNG / PDF, maks 4 MB)</label>
                             <input type="file" name="payment_proof" class="form-control" accept=".jpg,.jpeg,.png,.pdf" required>
@@ -336,15 +364,20 @@ $useMidtrans = ($gatewayMode === 'midtrans');
 <?php endif; ?>
 
 <!-- Riwayat Transaksi Pembayaran -->
-<div class="card">
-    <div class="card-header fw-bold">Riwayat Pembayaran Anda</div>
+<div class="card" id="riwayat">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span class="fw-bold">Riwayat Pembayaran Anda</span>
+        <a href="<?= site_url('profile') ?>" class="small text-decoration-none fw-semibold">
+            <i class="bi bi-share me-1"></i> Kode Referral &amp; Ajak Teman &rarr;
+        </a>
+    </div>
     <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
             <thead>
                 <tr>
                     <th>Kode Order</th>
                     <th>Tanggal</th>
-                    <th>Metode</th>
+                    <th>Paket &amp; Metode</th>
                     <th>Nominal</th>
                     <th>Status</th>
                     <th>Aksi</th>
@@ -358,7 +391,10 @@ $useMidtrans = ($gatewayMode === 'midtrans');
                         <tr>
                             <td class="fw-bold font-mono-timer"><?= esc($ord['order_code']) ?></td>
                             <td class="small text-muted"><?= esc($ord['created_at']) ?></td>
-                            <td><?= esc($ord['payment_method']) ?></td>
+                            <td>
+                                <div><?= esc($ord['payment_method']) ?></div>
+                                <span class="badge bg-light text-dark border"><?= ($ord['plan_type'] ?? 'lifetime') === '30d' ? '30 Hari' : 'Lifetime' ?></span>
+                            </td>
                             <td class="fw-semibold">Rp<?= number_format((int) $ord['amount'], 0, ',', '.') ?></td>
                             <td>
                                 <?php if ($ord['status'] === 'approved'): ?>
@@ -370,8 +406,11 @@ $useMidtrans = ($gatewayMode === 'midtrans');
                                 <?php endif; ?>
                             </td>
                             <td>
-                                <?php if ($ord['status'] === 'pending' && ($ord['gateway'] ?? '') === 'midtrans'): ?>
-                                    <div class="d-flex gap-1 flex-wrap">
+                                <div class="d-flex gap-1 flex-wrap">
+                                    <a href="<?= site_url('upgrade/invoice/' . urlencode($ord['order_code'])) ?>" class="btn btn-sm btn-light border">
+                                        <i class="bi bi-receipt me-1"></i> Invoice
+                                    </a>
+                                    <?php if ($ord['status'] === 'pending' && ($ord['gateway'] ?? '') === 'midtrans'): ?>
                                         <?php if (! empty($ord['snap_token'])): ?>
                                             <button type="button" class="btn btn-sm btn-primary resume-snap-btn"
                                                     data-token="<?= esc($ord['snap_token']) ?>"
@@ -384,10 +423,8 @@ $useMidtrans = ($gatewayMode === 'midtrans');
                                             <?= csrf_field() ?>
                                             <button type="submit" class="btn btn-sm btn-outline-primary">Cek Status</button>
                                         </form>
-                                    </div>
-                                <?php else: ?>
-                                    <span class="small text-muted">-</span>
-                                <?php endif; ?>
+                                    <?php endif; ?>
+                                </div>
                             </td>
                         </tr>
                     <?php endforeach; ?>
@@ -505,7 +542,13 @@ document.addEventListener('DOMContentLoaded', () => {
             try {
                 const res = await fetch('<?= site_url('upgrade/pay') ?>', {
                     method: 'POST',
-                    headers: getCsrfHeaders(),
+                    headers: {
+                        ...getCsrfHeaders(),
+                        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+                    },
+                    body: new URLSearchParams({
+                        plan_type: <?= json_encode($selectedPlan ?? 'lifetime') ?>,
+                    }).toString(),
                 });
                 const data = await res.json();
                 if (data.csrf_hash && csrfTokenMeta) {

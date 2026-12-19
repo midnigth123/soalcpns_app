@@ -35,6 +35,11 @@ class MidtransService
             ? 'https://app.midtrans.com/snap/v1/transactions'
             : 'https://app.sandbox.midtrans.com/snap/v1/transactions';
 
+        $planDays  = ! empty($order['plan_days']) ? (int) $order['plan_days'] : null;
+        $itemLabel = ($order['plan_type'] ?? 'lifetime') === '30d' && $planDays !== null
+            ? "Akses Premium CAT CPNS ({$planDays} Hari)"
+            : 'Akses Premium CAT CPNS All-Access (Lifetime)';
+
         $payload = [
             'transaction_details' => [
                 'order_id'     => $order['order_code'],
@@ -42,10 +47,10 @@ class MidtransService
             ],
             'item_details' => [
                 [
-                    'id'       => 'CPNS-PREMIUM-ALL',
+                    'id'       => ($order['plan_type'] ?? 'lifetime') === '30d' ? 'CPNS-PREMIUM-30D' : 'CPNS-PREMIUM-LIFETIME',
                     'price'    => (int) $order['amount'],
                     'quantity' => 1,
-                    'name'     => 'Akses Premium CAT CPNS All-Access',
+                    'name'     => $itemLabel,
                 ],
             ],
             'customer_details' => [
@@ -181,13 +186,19 @@ class MidtransService
                 $updateData['status']      = 'approved';
                 $updateData['verified_at'] = $lockedOrder['verified_at'] ?? $now;
                 $orderModel->update((int) $lockedOrder['id'], $updateData);
+                $targetUser   = $userModel->find((int) $lockedOrder['user_id']);
+                $planDays     = (($lockedOrder['plan_type'] ?? 'lifetime') === '30d')
+                    ? max(1, (int) ($lockedOrder['plan_days'] ?? 30))
+                    : null;
+                $premiumUntil = $userModel->computeExtendedPremiumUntil($targetUser, $planDays);
                 $userModel->update((int) $lockedOrder['user_id'], [
                     'is_premium'    => 1,
-                    'premium_until' => null,
+                    'premium_until' => $premiumUntil,
                 ]);
                 if (! empty($lockedOrder['voucher_code'])) {
                     (new VoucherModel())->incrementUsageByCode((string) $lockedOrder['voucher_code']);
                 }
+                AnalyticsService::invalidateUserCache((int) $lockedOrder['user_id']);
                 $finalStatus = 'approved';
             } elseif ($targetStatus === 'rejected') {
                 $updateData['status'] = 'rejected';
@@ -204,8 +215,9 @@ class MidtransService
                 ->where('id !=', (int) $lockedOrder['id'])
                 ->countAllResults();
             if ($otherApproved === 0) {
-                $userModel->update((int) $lockedOrder['user_id'], ['is_premium' => 0]);
+                $userModel->update((int) $lockedOrder['user_id'], ['is_premium' => 0, 'premium_until' => null]);
             }
+            AnalyticsService::invalidateUserCache((int) $lockedOrder['user_id']);
             $finalStatus = 'rejected';
         } else {
             // Order sudah rejected atau sudah final — catat metadata gateway saja tanpa mengubah status

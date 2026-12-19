@@ -85,9 +85,25 @@ class DashboardController extends BaseController
             $activePackages[] = $pkg;
         }
 
-        $analytics    = $analyticsSvc->getUserDashboardAnalytics($userId);
+        $analytics    = $analyticsSvc->getUserDashboardAnalytics($userId, $hasPremium);
         $pendingOrder = ! $hasPremium ? (new PaymentOrderModel())->getLatestPendingByUser($userId) : null;
         $payPrice     = ! $hasPremium ? (int) ((new PaymentSettingsService())->getSettings()['price'] ?? 49000) : 0;
+
+        $tiuCatId = 0;
+        foreach ($categories as $catRow) {
+            if (strtoupper((string) ($catRow['code'] ?? '')) === 'TIU') {
+                $tiuCatId = (int) $catRow['id'];
+                break;
+            }
+        }
+        $nextAction = $analyticsSvc->getAdaptiveNextAction(
+            $analytics,
+            $activePackages,
+            $activeSessions,
+            $hasPremium,
+            $tiuCatId,
+            $categories
+        );
 
         $adminStats = null;
         if ($role === 'admin') {
@@ -111,6 +127,8 @@ class DashboardController extends BaseController
             'activePackages'      => $activePackages,
             'inProgressByPackage' => $inProgressByPackage,
             'activeSession'       => $activeSessions[0] ?? null,
+            'activeSessions'      => $activeSessions,
+            'nextAction'          => $nextAction,
             'recentAttempts'      => $recentAttempts,
             'analytics'           => $analytics,
             'pendingOrder'        => $pendingOrder,

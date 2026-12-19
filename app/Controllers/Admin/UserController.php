@@ -4,6 +4,7 @@ namespace App\Controllers\Admin;
 
 use App\Controllers\BaseController;
 use App\Models\UserModel;
+use App\Services\AnalyticsService;
 use App\Services\EmailSettingsService;
 use CodeIgniter\HTTP\RedirectResponse;
 
@@ -143,6 +144,7 @@ class UserController extends BaseController
             'is_premium'    => $newPremium,
             'premium_until' => null,
         ]);
+        AnalyticsService::invalidateUserCache($id);
 
         return redirect()->to('/admin/users')->with('success', $newPremium === 1 ? 'Akses Premium diaktifkan untuk peserta.' : 'Akses Premium peserta dicabut.');
     }
@@ -209,6 +211,7 @@ class UserController extends BaseController
         if (! $userModel->update($id, $updateData)) {
             return redirect()->back()->withInput()->with('edit_user_id', $id)->with('error', 'Gagal memperbarui data pengguna.');
         }
+        AnalyticsService::invalidateUserCache($id);
 
         if ($isSelf) {
             session()->set([

@@ -240,4 +240,51 @@ class QuestionModel extends Model
 
         return $cnt > 0;
     }
+
+    /**
+     * Ambil histori soal dari try out / simulasi selesai beserta jawaban terakhir peserta untuk mode Histori Pembahasan.
+     */
+    public function getCompletedExamHistoryForReview(int $userId, ?int $onlyCategoryId = null, int $limit = 20): array
+    {
+        $safeLimit = max(1, min(30, $limit));
+        $idBuilder = $this->db->table('exam_answers exa')
+            ->select('exa.question_id, MAX(ea.submitted_at) AS last_attempt_at')
+            ->join('exam_attempts ea', 'ea.id = exa.exam_attempt_id')
+            ->join('questions q', 'q.id = exa.question_id')
+            ->where('ea.user_id', $userId)
+            ->whereIn('ea.status', ['completed', 'expired'])
+            ->where('q.is_active', 1)
+            ->groupBy('exa.question_id')
+            ->orderBy('last_attempt_at', 'DESC')
+            ->limit($safeLimit);
+
+        if ($onlyCategoryId !== null && $onlyCategoryId > 0) {
+            $idBuilder->where('q.category_id', $onlyCategoryId);
+        }
+
+        $idRows = $idBuilder->get()->getResultArray();
+        if ($idRows === []) {
+            return [];
+        }
+
+        $selectedIds = array_map(static fn (array $r): int => (int) $r['question_id'], $idRows);
+        $rows        = $this->select('questions.*, categories.code AS category_code, categories.name AS category_name')
+            ->join('categories', 'categories.id = questions.category_id')
+            ->whereIn('questions.id', $selectedIds)
+            ->findAll();
+
+        $byId = [];
+        foreach ($rows as $row) {
+            $byId[(int) $row['id']] = $row;
+        }
+
+        $ordered = [];
+        foreach ($selectedIds as $id) {
+            if (isset($byId[$id])) {
+                $ordered[] = $byId[$id];
+            }
+        }
+
+        return $ordered;
+    }
 }

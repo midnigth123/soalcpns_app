@@ -9,6 +9,7 @@ use App\Models\QuestionOptionModel;
 use App\Models\TryoutPackageModel;
 use App\Models\TryoutPackageQuestionModel;
 use App\Models\UserModel;
+use App\Services\AnalyticsService;
 use App\Services\ExamScoringService;
 use CodeIgniter\Exceptions\PageNotFoundException;
 use CodeIgniter\HTTP\RedirectResponse;
@@ -270,8 +271,11 @@ class ExamController extends BaseController
         }
         unset($q);
 
-        $passingSnapshot = json_decode((string) ($attempt['passing_snapshot'] ?? ''), true);
-        $bookmarkedMap   = (new QuestionBookmarkModel())->getBookmarkedMapForUser($userId);
+        $passingSnapshot   = json_decode((string) ($attempt['passing_snapshot'] ?? ''), true);
+        $bookmarkModel     = new QuestionBookmarkModel();
+        $bookmarkedMap     = $bookmarkModel->getBookmarkedMapForUser($userId);
+        $bookmarkedNotes   = $bookmarkModel->getBookmarkedNotesMapForUser($userId);
+        $timeAnalysis      = (new AnalyticsService())->getAttemptTimeAnalysis($attemptId);
 
         return view('exam/result', [
             'title'           => 'Hasil & Pembahasan - ' . ($package['title'] ?? 'Try Out CPNS'),
@@ -280,6 +284,8 @@ class ExamController extends BaseController
             'questions'       => $questions,
             'passingSnapshot' => is_array($passingSnapshot) ? $passingSnapshot : [],
             'bookmarkedMap'   => $bookmarkedMap,
+            'bookmarkedNotes' => $bookmarkedNotes,
+            'timeAnalysis'    => $timeAnalysis,
         ]);
     }
 }

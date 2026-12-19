@@ -7,7 +7,9 @@
             <?php if (($reviewMode ?? null) === 'wrong'): ?>
                 Bank Kesalahan (Ulangi Soal Salah)
             <?php elseif (($reviewMode ?? null) === 'bookmark'): ?>
-                Soal Tersimpan (Bookmark)
+                Soal Tersimpan (Bookmark &amp; Catatan)
+            <?php elseif (($reviewMode ?? null) === 'history'): ?>
+                Histori Pembahasan Lintas Try Out
             <?php else: ?>
                 Mode Latihan Interaktif
             <?php endif; ?>
@@ -16,14 +18,21 @@
             <?php if (($reviewMode ?? null) === 'wrong'): ?>
                 Latih ulang soal yang sebelumnya belum tepat dari riwayat Try Out &amp; Latihan Anda
             <?php elseif (($reviewMode ?? null) === 'bookmark'): ?>
-                Daftar soal sulit yang Anda tandai untuk dipelajari kembali
+                Daftar soal sulit yang Anda tandai beserta catatan pribadi untuk dipelajari kembali
+            <?php elseif (($reviewMode ?? null) === 'history'): ?>
+                Tinjau ulang soal-soal dari simulasi Try Out yang telah Anda selesaikan
             <?php else: ?>
                 <?= $subCategory !== '' ? 'Topik: ' . esc($subCategory) : 'Semua Sub-Materi' ?>
             <?php endif; ?>
             &bull; <?= count($questions) ?> Soal
         </small>
     </div>
-    <a href="<?= site_url('latihan') ?>" class="btn btn-sm btn-light border">&larr; Kembali ke Latihan</a>
+    <div class="d-flex gap-2 flex-wrap">
+        <a href="<?= site_url('latihan/review?mode=wrong') ?>" class="btn btn-sm <?= ($reviewMode ?? null) === 'wrong' ? 'btn-danger' : 'btn-outline-danger' ?>">Soal Salah</a>
+        <a href="<?= site_url('latihan/review?mode=bookmark') ?>" class="btn btn-sm <?= ($reviewMode ?? null) === 'bookmark' ? 'btn-warning text-dark' : 'btn-outline-warning text-dark' ?>">Bookmark</a>
+        <a href="<?= site_url('latihan/review?mode=history') ?>" class="btn btn-sm <?= ($reviewMode ?? null) === 'history' ? 'btn-primary' : 'btn-outline-primary' ?>">Histori Try Out</a>
+        <a href="<?= site_url('latihan') ?>" class="btn btn-sm btn-light border">&larr; Kembali</a>
+    </div>
 </div>
 
 <?php if ($questions === []): ?>
@@ -35,6 +44,9 @@
             <?php elseif (($reviewMode ?? null) === 'bookmark'): ?>
                 <i class="bi bi-bookmark fs-1 d-block mb-2 opacity-50"></i>
                 Belum ada soal yang disimpan ke Bookmark. Klik ikon Bookmark pada soal latihan atau pembahasan try out.
+            <?php elseif (($reviewMode ?? null) === 'history'): ?>
+                <i class="bi bi-clock-history fs-1 d-block mb-2 opacity-50"></i>
+                Belum ada histori soal dari Try Out yang diselesaikan. Selesaikan minimal 1 paket simulasi terlebih dahulu.
             <?php else: ?>
                 Belum ada soal aktif untuk filter yang dipilih.
             <?php endif; ?>
@@ -45,7 +57,10 @@
          data-check-url="<?= esc(site_url('latihan/check-answer')) ?>"
          data-bookmark-base="<?= esc(rtrim(site_url('soal/bookmark'), '/')) ?>">
         <?php foreach ($questions as $idx => $q): ?>
-            <?php $isBookmarked = ! empty($bookmarkedMap[(int) $q['id']]); ?>
+            <?php
+            $isBookmarked = ! empty($bookmarkedMap[(int) $q['id']]);
+            $savedNote    = (string) ($bookmarkedNotes[(int) $q['id']] ?? $q['bookmark_note'] ?? '');
+            ?>
             <div class="card mb-3 practice-card" data-question-id="<?= esc($q['id']) ?>">
                 <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
                     <span class="fw-bold">Soal <?= $idx + 1 ?> <span class="text-muted fw-normal">dari <?= count($questions) ?></span></span>
@@ -84,6 +99,17 @@
                     </button>
 
                     <div class="practice-feedback mt-3 d-none" id="feedback_<?= esc($q['id']) ?>"></div>
+
+                    <div class="mt-3 <?= $isBookmarked ? '' : 'd-none' ?>" id="noteBox_<?= esc($q['id']) ?>">
+                        <label class="form-label small fw-semibold text-secondary mb-1">
+                            <i class="bi bi-journal-bookmark text-warning me-1"></i>Catatan Pribadi (Bookmark):
+                        </label>
+                        <div class="input-group input-group-sm">
+                            <input type="text" class="form-control bookmark-note-input" data-question-id="<?= esc($q['id']) ?>"
+                                   maxlength="255" placeholder="Catat poin penting / trik cepat..." value="<?= esc($savedNote) ?>">
+                            <button type="button" class="btn btn-outline-primary btn-save-note" data-question-id="<?= esc($q['id']) ?>">Simpan</button>
+                        </div>
+                    </div>
                 </div>
             </div>
         <?php endforeach; ?>
@@ -200,8 +226,40 @@ document.addEventListener('DOMContentLoaded', () => {
                     const marked = Boolean(data.bookmarked);
                     btn.className = `btn btn-sm ${marked ? 'btn-warning text-dark' : 'btn-outline-warning text-dark'} btn-bookmark-q`;
                     btn.innerHTML = `<i class="bi bi-${marked ? 'bookmark-fill' : 'bookmark'}"></i>`;
+                    document.getElementById(`noteBox_${qId}`)?.classList.toggle('d-none', !marked);
                 } else if (window.CpnsUI) {
                     window.CpnsUI.alert({ title: 'Bookmark', message: data.message || 'Gagal memperbarui bookmark.', variant: 'warning' });
+                }
+            } catch (e) {
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    });
+
+    document.querySelectorAll('.btn-save-note').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            if (!bookmarkBase) return;
+            const qId = btn.dataset.questionId;
+            const input = document.querySelector(`.bookmark-note-input[data-question-id="${qId}"]`);
+            const csrf = getCsrf();
+            btn.disabled = true;
+            try {
+                const res = await fetch(`${bookmarkBase}/${qId}/note`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        [csrf.header]: csrf.token,
+                    },
+                    body: new URLSearchParams({ note: input ? input.value : '' }).toString(),
+                });
+                const data = await res.json();
+                updateCsrf(data.csrf_hash);
+                if (res.ok && data.status === 'ok') {
+                    const old = btn.textContent;
+                    btn.textContent = 'Tersimpan!';
+                    setTimeout(() => { btn.textContent = old; }, 1400);
                 }
             } catch (e) {
             } finally {

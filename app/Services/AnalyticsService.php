@@ -19,15 +19,24 @@ class AnalyticsService
     {
         if ($userId > 0) {
             cache()->delete('dash_analytics_v2_' . $userId);
+            cache()->delete('dash_analytics_v3_' . $userId . '_p');
+            cache()->delete('dash_analytics_v3_' . $userId . '_f');
+        }
+    }
+
+    public static function invalidatePackageRankCache(int $packageId): void
+    {
+        if ($packageId > 0) {
+            cache()->delete('pkg_rank_board_' . $packageId);
         }
     }
 
     /**
      * Kumpulan statistik lengkap untuk dashboard & halaman statistik SKD peserta.
      */
-    public function getUserDashboardAnalytics(int $userId): array
+    public function getUserDashboardAnalytics(int $userId, bool $hasPremium = true): array
     {
-        $cacheKey = 'dash_analytics_v2_' . $userId;
+        $cacheKey = 'dash_analytics_v3_' . $userId . '_' . ($hasPremium ? 'p' : 'f');
         $cached   = cache($cacheKey);
         if (is_array($cached)) {
             return $cached;
@@ -90,11 +99,24 @@ class AnalyticsService
             $latestRank['package_title'] = (string) $latestAttempt['package_title'];
         }
 
-        $dailyProgress = $this->getDailyLearningStats($userId);
-        $wrongCount    = $this->getWrongQuestionCount($userId);
-        $bookmarkCount = $this->db->tableExists('question_bookmarks')
-            ? $this->db->table('question_bookmarks')->where('user_id', $userId)->countAllResults()
-            : 0;
+        $onlyCategoryId = null;
+        if (! $hasPremium) {
+            $tiuRow         = $this->db->table('categories')->select('id')->where('code', 'TIU')->get()->getRowArray();
+            $onlyCategoryId = $tiuRow !== null ? (int) $tiuRow['id'] : 0;
+        }
+
+        $dailyProgress    = $this->getDailyLearningStats($userId);
+        $wrongCount       = $this->getWrongQuestionCount($userId, $onlyCategoryId);
+        $wrongTotalCount  = $onlyCategoryId !== null ? $this->getWrongQuestionCount($userId, null) : $wrongCount;
+        $bookmarkCount    = 0;
+        $bookmarkTotalCnt = 0;
+        if ($this->db->tableExists('question_bookmarks')) {
+            $bmModel          = new \App\Models\QuestionBookmarkModel();
+            $bookmarkCount    = $bmModel->getBookmarkedCountForUser($userId, $onlyCategoryId);
+            $bookmarkTotalCnt = $onlyCategoryId !== null ? $bmModel->getBookmarkedCountForUser($userId, null) : $bookmarkCount;
+        }
+
+        $timeSummary = $this->getRecentAttemptPacingSummary($userId);
 
         $payload = [
             'kpis' => [
@@ -111,9 +133,13 @@ class AnalyticsService
             'latestAttempt' => $latestAttempt,
             'latestRank'    => $latestRank,
             'dailyProgress' => $dailyProgress,
+            'timeSummary'   => $timeSummary,
             'reviewCounts'  => [
-                'wrong_count'    => $wrongCount,
-                'bookmark_count' => $bookmarkCount,
+                'wrong_count'          => $wrongCount,
+                'wrong_total_count'    => $wrongTotalCount,
+                'bookmark_count'       => $bookmarkCount,
+                'bookmark_total_count' => $bookmarkTotalCnt,
+                'is_tiu_filtered'      => $onlyCategoryId !== null,
             ],
             'trendChart'    => [
                 'labels' => $trendLabels,
@@ -222,9 +248,9 @@ class AnalyticsService
     /**
      * Hitung jumlah soal unik yang pernah salah dijawab / skor TKP belum maksimal (< 5).
      */
-    public function getWrongQuestionCount(int $userId): int
+    public function getWrongQuestionCount(int $userId, ?int $onlyCategoryId = null): int
     {
-        $examIds = $this->db->table('exam_answers exa')
+        $examBuilder = $this->db->table('exam_answers exa')
             ->select('DISTINCT exa.question_id', false)
             ->join('exam_attempts ea', 'ea.id = exa.exam_attempt_id')
             ->join('questions q', 'q.id = exa.question_id')
@@ -241,11 +267,9 @@ class AnalyticsService
                     ->where('q.scoring_type !=', 'scale')
                     ->where('exa.score_earned <=', 0)
                 ->groupEnd()
-            ->groupEnd()
-            ->get()
-            ->getResultArray();
+            ->groupEnd();
 
-        $practiceIds = $this->db->table('practice_logs pl')
+        $practiceBuilder = $this->db->table('practice_logs pl')
             ->select('DISTINCT pl.question_id', false)
             ->join('questions q', 'q.id = pl.question_id')
             ->where('pl.user_id', $userId)
@@ -259,9 +283,15 @@ class AnalyticsService
                     ->where('q.scoring_type !=', 'scale')
                     ->where('pl.is_correct', 0)
                 ->groupEnd()
-            ->groupEnd()
-            ->get()
-            ->getResultArray();
+            ->groupEnd();
+
+        if ($onlyCategoryId !== null && $onlyCategoryId > 0) {
+            $examBuilder->where('q.category_id', $onlyCategoryId);
+            $practiceBuilder->where('q.category_id', $onlyCategoryId);
+        }
+
+        $examIds     = $examBuilder->get()->getResultArray();
+        $practiceIds = $practiceBuilder->get()->getResultArray();
 
         $unique = [];
         foreach (array_merge($examIds, $practiceIds) as $row) {
@@ -384,18 +414,18 @@ class AnalyticsService
     }
 
     /**
-     * Hitung total peserta unik selesai & peringkat aktual user pada suatu paket (tidak terpotong LIMIT leaderboard).
+     * Hitung total peserta unik selesai & peringkat aktual user pada suatu paket (memanfaatkan cache per paket).
      *
      * @return array{my_rank: ?int, total_participants: int}
      */
     public function getPackageRankSummary(int $packageId, int $userId): array
     {
-        $eaTable = $this->db->prefixTable('exam_attempts');
-        $sql     = "
-            SELECT
-                COUNT(*) AS total_participants,
-                MAX(CASE WHEN user_id = ? THEN rank_pos ELSE NULL END) AS my_rank
-            FROM (
+        $boardKey = 'pkg_rank_board_' . $packageId;
+        $board    = cache($boardKey);
+
+        if (! is_array($board)) {
+            $eaTable = $this->db->prefixTable('exam_attempts');
+            $sql     = "
                 SELECT
                     user_id,
                     ROW_NUMBER() OVER (
@@ -432,14 +462,234 @@ class AnalyticsService
                       AND ea.status IN ('completed', 'expired')
                 ) best_per_user
                 WHERE rn = 1
-            ) overall_ranked
-        ";
+            ";
 
-        $row = $this->db->query($sql, [$userId, $packageId])->getRowArray();
+            $rows  = $this->db->query($sql, [$packageId])->getResultArray();
+            $ranks = [];
+            foreach ($rows as $row) {
+                $ranks[(int) $row['user_id']] = (int) $row['rank_pos'];
+            }
+
+            $board = [
+                'ranks'              => $ranks,
+                'total_participants' => count($ranks),
+            ];
+            cache()->save($boardKey, $board, 60);
+        }
+
+        $ranks = $board['ranks'] ?? [];
 
         return [
-            'my_rank'            => isset($row['my_rank']) && $row['my_rank'] !== null ? (int) $row['my_rank'] : null,
-            'total_participants' => (int) ($row['total_participants'] ?? 0),
+            'my_rank'            => isset($ranks[$userId]) ? (int) $ranks[$userId] : null,
+            'total_participants' => (int) ($board['total_participants'] ?? 0),
+        ];
+    }
+
+    /**
+     * Ringkasan kecepatan pengerjaan pada Try Out SKD terakhir (detik/soal).
+     *
+     * @return array{duration_seconds: int, answered_count: int, avg_seconds_per_q: int}
+     */
+    public function getRecentAttemptPacingSummary(int $userId): array
+    {
+        $row = $this->db->table('exam_attempts ea')
+            ->select('ea.id, COALESCE(TIMESTAMPDIFF(SECOND, ea.started_at, ea.submitted_at), 0) AS duration_seconds')
+            ->join('tryout_packages tp', 'tp.id = ea.tryout_package_id')
+            ->where('ea.user_id', $userId)
+            ->where('tp.package_type', 'tryout_akbar')
+            ->whereIn('ea.status', ['completed', 'expired'])
+            ->orderBy('ea.submitted_at', 'DESC')
+            ->limit(1)
+            ->get()
+            ->getRowArray();
+
+        if ($row === null) {
+            return ['duration_seconds' => 0, 'answered_count' => 0, 'avg_seconds_per_q' => 0];
+        }
+
+        $dur = max(0, (int) ($row['duration_seconds'] ?? 0));
+        $ansCount = (int) $this->db->table('exam_answers')
+            ->where('exam_attempt_id', (int) $row['id'])
+            ->where('selected_option_id IS NOT NULL', null, false)
+            ->countAllResults();
+
+        return [
+            'duration_seconds'  => $dur,
+            'answered_count'    => $ansCount,
+            'avg_seconds_per_q' => $ansCount > 0 ? (int) round($dur / $ansCount) : 0,
+        ];
+    }
+
+    /**
+     * Analisis manajemen waktu per subtes CAT (TWK/TIU/TKP) berdasarkan urutan timestamp answered_at.
+     *
+     * @return array{total_duration_sec: int, answered_count: int, avg_sec_per_q: int, by_category: array<string, array{answered: int, total_sec: int, avg_sec: int}>}
+     */
+    public function getAttemptTimeAnalysis(int $attemptId): array
+    {
+        $attempt = $this->db->table('exam_attempts')
+            ->select('started_at, submitted_at')
+            ->where('id', $attemptId)
+            ->get()
+            ->getRowArray();
+
+        $totalDur = 0;
+        if ($attempt !== null && ! empty($attempt['started_at']) && ! empty($attempt['submitted_at'])) {
+            $totalDur = max(0, strtotime((string) $attempt['submitted_at']) - strtotime((string) $attempt['started_at']));
+        }
+
+        $rows = $this->db->table('exam_answers exa')
+            ->select('c.code AS category_code, exa.answered_at')
+            ->join('questions q', 'q.id = exa.question_id')
+            ->join('categories c', 'c.id = q.category_id')
+            ->where('exa.exam_attempt_id', $attemptId)
+            ->where('exa.answered_at IS NOT NULL', null, false)
+            ->orderBy('exa.answered_at', 'ASC')
+            ->orderBy('exa.id', 'ASC')
+            ->get()
+            ->getResultArray();
+
+        $byCat = [];
+        foreach (['TWK', 'TIU', 'TKP'] as $code) {
+            $byCat[$code] = ['answered' => 0, 'total_sec' => 0, 'avg_sec' => 0];
+        }
+
+        $prevTs = ! empty($attempt['started_at']) ? strtotime((string) $attempt['started_at']) : null;
+        foreach ($rows as $row) {
+            $code = strtoupper((string) ($row['category_code'] ?? ''));
+            if (! isset($byCat[$code])) {
+                $byCat[$code] = ['answered' => 0, 'total_sec' => 0, 'avg_sec' => 0];
+            }
+
+            $ts    = strtotime((string) $row['answered_at']);
+            $delta = ($prevTs !== null && $ts >= $prevTs) ? min(300, max(1, $ts - $prevTs)) : 30;
+            $prevTs = $ts;
+
+            $byCat[$code]['answered']++;
+            $byCat[$code]['total_sec'] += $delta;
+        }
+
+        foreach ($byCat as $code => &$stat) {
+            if ($stat['answered'] > 0) {
+                $stat['avg_sec'] = (int) round($stat['total_sec'] / $stat['answered']);
+            }
+        }
+        unset($stat);
+
+        $ansCount = count($rows);
+
+        return [
+            'total_duration_sec' => $totalDur,
+            'answered_count'     => $ansCount,
+            'avg_sec_per_q'      => $ansCount > 0 && $totalDur > 0 ? (int) round($totalDur / $ansCount) : 0,
+            'by_category'        => $byCat,
+        ];
+    }
+
+    /**
+     * Rekomendasi langkah belajar adaptif berbasis progres, skor passing grade, & sub-materi terlemah.
+     *
+     * @return array{badge: string, title: string, description: string, cta_label: string, cta_url: string, variant: string}
+     */
+    public function getAdaptiveNextAction(
+        array $analytics,
+        array $activePackages,
+        array $activeSessions,
+        bool $hasPremium,
+        int $tiuCatId,
+        array $categories
+    ): array {
+        if ($activeSessions !== []) {
+            $first = $activeSessions[0];
+            return [
+                'badge'       => 'Prioritas Sesi Aktif',
+                'title'       => 'Lanjutkan Simulasi ' . (string) $first['package_title'],
+                'description' => 'Timer ujian sedang berjalan di server. Selesaikan sesi ini agar skor dan pembahasan langsung terekam.',
+                'cta_label'   => 'Lanjutkan Sekarang',
+                'cta_url'     => site_url('exam/take/' . $first['id']),
+                'variant'     => 'warning',
+            ];
+        }
+
+        $kpis      = $analytics['kpis'] ?? [];
+        $subTopics = $analytics['subTopicStats'] ?? [];
+        $totalAtt  = (int) ($kpis['total_attempts'] ?? 0);
+
+        if ($totalAtt === 0) {
+            foreach ($activePackages as $pkg) {
+                $isFree = ($pkg['access_level'] ?? 'free') === 'free';
+                $isOpen = ($pkg['schedule']['status'] ?? 'open') === 'open';
+                if ($isOpen && ($hasPremium || $isFree)) {
+                    return [
+                        'badge'       => 'Pemetaan Skor Awal',
+                        'title'       => 'Coba ' . (string) $pkg['title'] . ' sebagai Baseline',
+                        'description' => 'Anda belum memiliki rekam skor Try Out SKD lengkap. Kerjakan 1 simulasi penuh untuk memetakan posisi TWK, TIU, dan TKP Anda.',
+                        'cta_label'   => 'Buka Paket Try Out',
+                        'cta_url'     => site_url('tryout'),
+                        'variant'     => 'primary',
+                    ];
+                }
+            }
+        }
+
+        // Cek subtes dengan jarak terjauh di bawah Passing Grade
+        $gapWorstCode = null;
+        $gapWorstDiff = 0.0;
+        $avgMap       = ['TWK' => (float) ($kpis['avg_twk'] ?? 0), 'TIU' => (float) ($kpis['avg_tiu'] ?? 0), 'TKP' => (float) ($kpis['avg_tkp'] ?? 0)];
+        foreach ($categories as $cat) {
+            $code = strtoupper((string) $cat['code']);
+            $diff = ($avgMap[$code] ?? 0) - (int) $cat['passing_grade'];
+            if ($diff < 0 && ($gapWorstCode === null || $diff < $gapWorstDiff)) {
+                $gapWorstCode = $code;
+                $gapWorstDiff = $diff;
+            }
+        }
+
+        if ($subTopics !== []) {
+            $weakest  = $subTopics[0];
+            $pct      = (int) ($weakest['accuracy_pct'] ?? 0);
+            $catId    = (int) ($weakest['category_id'] ?? 0);
+            $catCode  = (string) ($weakest['category_code'] ?? '');
+            $subName  = (string) ($weakest['sub_category'] ?? 'Umum');
+            $canTrain = $hasPremium || $catId === $tiuCatId;
+
+            if ($pct < 70 || $gapWorstCode !== null) {
+                $pgNote = $gapWorstCode !== null
+                    ? "Rata-rata {$gapWorstCode} Anda masih " . abs(round($gapWorstDiff, 1)) . ' poin di bawah ambang batas BKN. '
+                    : '';
+
+                return [
+                    'badge'       => 'Fokus Kelemahan (' . $pct . '% Akurasi)',
+                    'title'       => "Latih Topik {$catCode}: {$subName}",
+                    'description' => $pgNote . "Perkuat penguasaan {$subName} lewat sesi latihan singkat 10 soal dengan pembahasan instan.",
+                    'cta_label'   => $canTrain ? 'Latih Topik Ini' : 'Buka Akses Premium',
+                    'cta_url'     => $canTrain
+                        ? site_url('latihan/sesi?category_id=' . $catId . '&sub_category=' . urlencode($subName) . '&limit=10')
+                        : site_url('upgrade'),
+                    'variant'     => $canTrain ? 'info' : 'warning',
+                ];
+            }
+        }
+
+        $wrongCnt = (int) ($analytics['reviewCounts']['wrong_count'] ?? 0);
+        if ($wrongCnt > 0) {
+            return [
+                'badge'       => 'Penguatan Memori',
+                'title'       => "Tuntaskan {$wrongCnt} Soal di Bank Kesalahan",
+                'description' => 'Rata-rata subtes Anda sudah kompetitif. Mengulang soal yang pernah salah adalah cara tercepat mengunci skor di atas PG.',
+                'cta_label'   => 'Ulangi Soal Salah',
+                'cta_url'     => site_url('latihan/review?mode=wrong'),
+                'variant'     => 'danger',
+            ];
+        }
+
+        return [
+            'badge'       => 'Siap Simulasi Lanjutan',
+            'title'       => 'Pertahankan Konsistensi Target Harian',
+            'description' => 'Performa Anda solid! Ambil paket Try Out baru atau tinjau kembali histori pembahasan lintas simulasi.',
+            'cta_label'   => 'Jelajahi Try Out',
+            'cta_url'     => site_url('tryout'),
+            'variant'     => 'success',
         ];
     }
 }

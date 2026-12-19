@@ -6,6 +6,7 @@ use App\Controllers\BaseController;
 use App\Models\PaymentOrderModel;
 use App\Models\UserModel;
 use App\Models\VoucherModel;
+use App\Services\AnalyticsService;
 use App\Services\PaymentSettingsService;
 use CodeIgniter\Exceptions\PageNotFoundException;
 use CodeIgniter\HTTP\RedirectResponse;
@@ -115,6 +116,7 @@ class OrderController extends BaseController
         $rules = [
             'gateway_mode'         => 'required|in_list[midtrans,manual]',
             'price'                => 'required|is_natural_no_zero',
+            'plan_30d_price'       => 'permit_empty|is_natural',
             'midtrans_client_key'  => 'permit_empty|max_length[120]',
             'midtrans_server_key'  => 'permit_empty|max_length[120]',
             'ewallet_number'       => 'permit_empty|max_length[40]',
@@ -184,6 +186,7 @@ class OrderController extends BaseController
             'midtrans_client_key'    => $clientKeyInput,
             'midtrans_server_key'    => $effectiveServerKey,
             'price'                  => (int) $this->request->getPost('price'),
+            'plan_30d_price'         => max(0, (int) ($this->request->getPost('plan_30d_price') ?? 0)),
             'ewallet_number'         => trim((string) ($this->request->getPost('ewallet_number') ?? $current['ewallet_number'])),
             'ewallet_name'           => trim((string) ($this->request->getPost('ewallet_name') ?? $current['ewallet_name'])),
             'ewallet_channels'       => trim((string) ($this->request->getPost('ewallet_channels') ?? $current['ewallet_channels'])),
@@ -238,9 +241,15 @@ class OrderController extends BaseController
             'verified_at' => $now,
         ]);
 
+        $targetUser   = $userModel->find((int) $order['user_id']);
+        $planDays     = (($order['plan_type'] ?? 'lifetime') === '30d')
+            ? max(1, (int) ($order['plan_days'] ?? 30))
+            : null;
+        $premiumUntil = $userModel->computeExtendedPremiumUntil($targetUser, $planDays);
+
         $userModel->update((int) $order['user_id'], [
             'is_premium'    => 1,
-            'premium_until' => null,
+            'premium_until' => $premiumUntil,
         ]);
 
         if (! empty($order['voucher_code'])) {
@@ -252,6 +261,8 @@ class OrderController extends BaseController
         if (! $db->transStatus()) {
             return redirect()->back()->with('error', 'Gagal memproses persetujuan pembayaran.');
         }
+
+        AnalyticsService::invalidateUserCache((int) $order['user_id']);
 
         return redirect()->to('/admin/orders')->with('success', 'Pembayaran disetujui dan akun peserta kini berstatus Premium.');
     }

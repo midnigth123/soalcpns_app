@@ -43,8 +43,13 @@ class PracticeController extends BaseController
             }
         }
 
-        $analyticsSvc = new AnalyticsService();
+        $analyticsSvc  = new AnalyticsService();
         $bookmarkModel = new QuestionBookmarkModel();
+        $onlyCatId     = null;
+        if (! $hasPremium) {
+            $tiuCat    = $categoryModel->where('code', 'TIU')->first();
+            $onlyCatId = $tiuCat !== null ? (int) $tiuCat['id'] : 0;
+        }
 
         return view('practice/index', [
             'title'               => 'Latihan Soal Per Sub-Materi',
@@ -54,8 +59,8 @@ class PracticeController extends BaseController
             'inProgressByPackage' => $inProgressByPackage,
             'subCategories'       => $questionModel->getSubCategoriesByCategory(),
             'hasPremium'          => $hasPremium,
-            'wrongCount'          => $analyticsSvc->getWrongQuestionCount($userId),
-            'bookmarkCount'       => $bookmarkModel->where('user_id', $userId)->countAllResults(),
+            'wrongCount'          => $analyticsSvc->getWrongQuestionCount($userId, $onlyCatId),
+            'bookmarkCount'       => $bookmarkModel->getBookmarkedCountForUser($userId, $onlyCatId),
         ]);
     }
 
@@ -98,17 +103,18 @@ class PracticeController extends BaseController
         }
         unset($q);
 
-        $bookmarkedMap = (new QuestionBookmarkModel())->getBookmarkedMapForUser($userId);
+        $bookmarkModel = new QuestionBookmarkModel();
 
         return view('practice/session', [
-            'title'         => 'Mode Latihan Interaktif',
-            'questions'     => $questions,
-            'categories'    => $categoryModel->getAllOrdered(),
-            'subCategory'   => $subCategory,
-            'categoryId'    => $categoryId,
-            'hasPremium'    => $hasPremium,
-            'reviewMode'    => null,
-            'bookmarkedMap' => $bookmarkedMap,
+            'title'           => 'Mode Latihan Interaktif',
+            'questions'       => $questions,
+            'categories'      => $categoryModel->getAllOrdered(),
+            'subCategory'     => $subCategory,
+            'categoryId'      => $categoryId,
+            'hasPremium'      => $hasPremium,
+            'reviewMode'      => null,
+            'bookmarkedMap'   => $bookmarkModel->getBookmarkedMapForUser($userId),
+            'bookmarkedNotes' => $bookmarkModel->getBookmarkedNotesMapForUser($userId),
         ]);
     }
 
@@ -116,7 +122,7 @@ class PracticeController extends BaseController
     {
         $userId = (int) session()->get('user_id');
         $mode   = strtolower(trim((string) ($this->request->getGet('mode') ?? 'wrong')));
-        if (! in_array($mode, ['wrong', 'bookmark'], true)) {
+        if (! in_array($mode, ['wrong', 'bookmark', 'history'], true)) {
             $mode = 'wrong';
         }
 
@@ -133,9 +139,13 @@ class PracticeController extends BaseController
             $onlyCategoryId = $tiuCat !== null ? (int) $tiuCat['id'] : 0;
         }
 
-        $questions = $mode === 'bookmark'
-            ? $bookmarkModel->getBookmarkedQuestionsForUser($userId, $onlyCategoryId, 20)
-            : $questionModel->getWrongQuestionsForUser($userId, $onlyCategoryId, 20);
+        if ($mode === 'bookmark') {
+            $questions = $bookmarkModel->getBookmarkedQuestionsForUser($userId, $onlyCategoryId, 20);
+        } elseif ($mode === 'history') {
+            $questions = $questionModel->getCompletedExamHistoryForReview($userId, $onlyCategoryId, 20);
+        } else {
+            $questions = $questionModel->getWrongQuestionsForUser($userId, $onlyCategoryId, 20);
+        }
 
         $qIds    = array_map(static fn (array $q): int => (int) $q['id'], $questions);
         $options = $optionModel->getGroupedByQuestionIds($qIds);
@@ -145,21 +155,37 @@ class PracticeController extends BaseController
         }
         unset($q);
 
+        $titleMap = [
+            'bookmark' => 'Soal Tersimpan & Catatan Pribadi',
+            'history'  => 'Histori Pembahasan Lintas Try Out',
+            'wrong'    => 'Bank Kesalahan (Ulangi Soal Salah)',
+        ];
+
         return view('practice/session', [
-            'title'         => $mode === 'bookmark' ? 'Soal Tersimpan (Bookmark)' : 'Bank Kesalahan (Ulangi Soal Salah)',
-            'questions'     => $questions,
-            'categories'    => $categoryModel->getAllOrdered(),
-            'subCategory'   => '',
-            'categoryId'    => 0,
-            'hasPremium'    => $hasPremium,
-            'reviewMode'    => $mode,
-            'bookmarkedMap' => $bookmarkModel->getBookmarkedMapForUser($userId),
+            'title'           => $titleMap[$mode],
+            'questions'       => $questions,
+            'categories'      => $categoryModel->getAllOrdered(),
+            'subCategory'     => '',
+            'categoryId'      => 0,
+            'hasPremium'      => $hasPremium,
+            'reviewMode'      => $mode,
+            'bookmarkedMap'   => $bookmarkModel->getBookmarkedMapForUser($userId),
+            'bookmarkedNotes' => $bookmarkModel->getBookmarkedNotesMapForUser($userId),
         ]);
     }
 
     public function toggleBookmark(int $questionId): ResponseInterface
     {
-        $userId        = (int) session()->get('user_id');
+        $userId    = (int) session()->get('user_id');
+        $throttler = \Config\Services::throttler();
+        if ($throttler->check('bookmark_' . $userId, 60, MINUTE) === false) {
+            return $this->response->setStatusCode(429)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Terlalu banyak permintaan bookmark. Silakan tunggu beberapa detik.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
         $questionModel = new QuestionModel();
         $categoryModel = new CategoryModel();
         $userModel     = new UserModel();
@@ -203,6 +229,64 @@ class PracticeController extends BaseController
             'bookmarked' => $bookmarked,
             'message'    => $bookmarked ? 'Soal disimpan ke Bookmark.' : 'Soal dihapus dari Bookmark.',
             'csrf_hash'  => csrf_hash(),
+        ]);
+    }
+
+    public function saveBookmarkNote(int $questionId): ResponseInterface
+    {
+        $userId    = (int) session()->get('user_id');
+        $throttler = \Config\Services::throttler();
+        if ($throttler->check('bookmark_' . $userId, 60, MINUTE) === false) {
+            return $this->response->setStatusCode(429)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Terlalu banyak permintaan. Silakan tunggu sebentar.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
+        $questionModel = new QuestionModel();
+        $categoryModel = new CategoryModel();
+        $userModel     = new UserModel();
+        $bookmarkModel = new QuestionBookmarkModel();
+
+        $question = $questionModel->find($questionId);
+        if ($question === null || (int) ($question['is_active'] ?? 0) !== 1) {
+            return $this->response->setStatusCode(404)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Soal tidak ditemukan.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
+        $isTryoutQuestion = ($question['question_type'] ?? '') !== 'practice';
+        if ($isTryoutQuestion && ! $questionModel->hasUserFinishedAttemptWithQuestion($userId, $questionId)) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Anda hanya dapat mencatat soal try out setelah menyelesaikan simulasi.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
+        if (! $userModel->hasPremiumAccess($userId)) {
+            $cat = $categoryModel->find((int) $question['category_id']);
+            if ($cat === null || strtoupper((string) $cat['code']) !== 'TIU') {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'status'    => 'error',
+                    'message'   => 'Catatan bookmark kategori TWK & TKP khusus akun Premium.',
+                    'csrf_hash' => csrf_hash(),
+                ]);
+            }
+        }
+
+        $note = trim((string) ($this->request->getPost('note') ?? ''));
+        $bookmarkModel->saveNote($userId, $questionId, $note);
+        AnalyticsService::invalidateUserCache($userId);
+
+        return $this->response->setJSON([
+            'status'    => 'ok',
+            'note'      => $note !== '' ? mb_substr($note, 0, 255) : '',
+            'message'   => 'Catatan soal tersimpan.',
+            'csrf_hash' => csrf_hash(),
         ]);
     }
 

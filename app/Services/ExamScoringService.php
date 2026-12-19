@@ -389,6 +389,7 @@ class ExamScoringService
         }
 
         AnalyticsService::invalidateUserCache((int) $attempt['user_id']);
+        AnalyticsService::invalidatePackageRankCache((int) $attempt['tryout_package_id']);
 
         return $this->attemptModel->find($attemptId);
     }

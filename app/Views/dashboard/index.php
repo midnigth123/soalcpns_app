@@ -7,8 +7,10 @@ $trendChart    = $analytics['trendChart'];
 $subTopics     = $analytics['subTopicStats'];
 $latestAttempt = $analytics['latestAttempt'];
 $latestRank    = $analytics['latestRank'] ?? null;
-$dailyProgress = $analytics['dailyProgress'] ?? ['today_questions' => 0, 'daily_target' => 15, 'target_pct' => 0, 'streak_days' => 0, 'active_today' => false];
-$reviewCounts  = $analytics['reviewCounts'] ?? ['wrong_count' => 0, 'bookmark_count' => 0];
+$dailyProgress  = $analytics['dailyProgress'] ?? ['today_questions' => 0, 'daily_target' => 15, 'target_pct' => 0, 'streak_days' => 0, 'active_today' => false];
+$reviewCounts   = $analytics['reviewCounts'] ?? ['wrong_count' => 0, 'wrong_total_count' => 0, 'bookmark_count' => 0, 'bookmark_total_count' => 0, 'is_tiu_filtered' => false];
+$timeSummary    = $analytics['timeSummary'] ?? ['duration_seconds' => 0, 'answered_count' => 0, 'avg_seconds_per_q' => 0];
+$extraActiveCnt = isset($activeSessions) ? max(0, count($activeSessions) - 1) : 0;
 
 $tiuCatId = 0;
 foreach ($categories as $catRow) {
@@ -38,6 +40,9 @@ $statusLabelMap = [
                 Sisa waktu server:
                 <strong class="font-mono-timer" id="dashActiveCountdown" data-remaining="<?= (int) $activeSession['remaining_seconds'] ?>">--:--:--</strong>
                 &bull; Jawaban Anda tersimpan otomatis.
+                <?php if ($extraActiveCnt > 0): ?>
+                    <span class="badge bg-dark text-warning ms-1">+<?= esc($extraActiveCnt) ?> sesi aktif lain</span>
+                <?php endif; ?>
             </div>
         </div>
     </div>
@@ -103,6 +108,9 @@ $statusLabelMap = [
                 <a href="<?= site_url('latihan') ?>" class="btn btn-outline-light px-3 py-2">
                     <i class="bi bi-lightning-charge me-1"></i> Latihan Sub-Materi
                 </a>
+                <a href="<?= site_url('upgrade#riwayat') ?>" class="btn btn-outline-light px-3 py-2">
+                    <i class="bi bi-receipt me-1"></i> Riwayat Transaksi
+                </a>
             </div>
         </div>
 
@@ -120,6 +128,24 @@ $statusLabelMap = [
         </div>
     </div>
 </div>
+
+<!-- Rekomendasi Adaptif: Langkah Berikutnya -->
+<?php if (! empty($nextAction)): ?>
+<div class="card border-0 shadow-sm mb-4" style="border-left: 4px solid var(--cpns-primary) !important;">
+    <div class="card-body p-3 p-lg-4 d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div>
+            <span class="badge bg-<?= esc($nextAction['variant']) ?>-subtle text-<?= esc($nextAction['variant']) ?>-emphasis rounded-pill mb-1">
+                <i class="bi bi-compass-fill me-1"></i><?= esc($nextAction['badge']) ?>
+            </span>
+            <div class="fw-bold text-dark fs-6"><?= esc($nextAction['title']) ?></div>
+            <div class="small text-muted"><?= esc($nextAction['description']) ?></div>
+        </div>
+        <a href="<?= esc($nextAction['cta_url']) ?>" class="btn btn-<?= esc($nextAction['variant']) === 'warning' ? 'warning fw-bold' : 'primary fw-semibold' ?> px-4 flex-shrink-0">
+            <?= esc($nextAction['cta_label']) ?> &rarr;
+        </a>
+    </div>
+</div>
+<?php endif; ?>
 
 <!-- 4 KPI Cards -->
 <div class="row g-3 mb-4">
@@ -150,6 +176,9 @@ $statusLabelMap = [
                         <a href="<?= site_url('ranking?package_id=' . $latestRank['package_id']) ?>" class="small text-decoration-none fw-semibold">
                             Peringkat #<?= esc($latestRank['my_rank']) ?> / <?= esc($latestRank['total_participants']) ?> &rarr;
                         </a>
+                        <?php if (($timeSummary['avg_seconds_per_q'] ?? 0) > 0): ?>
+                            <div class="text-muted" style="font-size: 0.74rem;">Pace terakhir: <?= esc($timeSummary['avg_seconds_per_q']) ?> dtk/soal</div>
+                        <?php endif; ?>
                     <?php else: ?>
                         <div class="small text-muted">Tertinggi: <strong class="text-dark"><?= esc($kpis['highest_total']) ?></strong></div>
                     <?php endif; ?>
@@ -237,6 +266,11 @@ $statusLabelMap = [
                     ];
                     $maxTargets = ['TWK' => 150, 'TIU' => 175, 'TKP' => 225];
                     ?>
+                    <?php if ($kpis['total_attempts'] > 0): ?>
+                        <div style="position: relative; height: 185px;" class="mb-3">
+                            <canvas id="skdRadarChart"></canvas>
+                        </div>
+                    <?php endif; ?>
                     <?php foreach ($categories as $cat): ?>
                         <?php
                         $code     = strtoupper((string) $cat['code']);
@@ -330,11 +364,14 @@ $statusLabelMap = [
                 <?php endif; ?>
             </div>
             <div class="card-footer bg-light border-top d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 px-4">
-                <a href="<?= site_url('latihan/review?mode=wrong') ?>" class="btn btn-sm btn-outline-danger flex-fill">
-                    <i class="bi bi-arrow-repeat me-1"></i> Ulangi Soal Salah (<?= esc($reviewCounts['wrong_count']) ?>)
+                <a href="<?= site_url('latihan/review?mode=wrong') ?>" class="btn btn-sm btn-outline-danger flex-fill" title="<?= ! empty($reviewCounts['is_tiu_filtered']) ? 'Akun gratis memfilter review khusus soal TIU' : 'Ulangi seluruh soal salah' ?>">
+                    <i class="bi bi-arrow-repeat me-1"></i> Soal Salah (<?= esc($reviewCounts['wrong_count']) ?>)<?= ! empty($reviewCounts['is_tiu_filtered']) ? ' TIU' : '' ?>
                 </a>
                 <a href="<?= site_url('latihan/review?mode=bookmark') ?>" class="btn btn-sm btn-outline-warning text-dark flex-fill">
-                    <i class="bi bi-bookmark-star-fill me-1"></i> Soal Tersimpan (<?= esc($reviewCounts['bookmark_count']) ?>)
+                    <i class="bi bi-bookmark-star-fill me-1"></i> Tersimpan (<?= esc($reviewCounts['bookmark_count']) ?>)
+                </a>
+                <a href="<?= site_url('latihan/review?mode=history') ?>" class="btn btn-sm btn-outline-primary flex-fill">
+                    <i class="bi bi-clock-history me-1"></i> Histori Pembahasan
                 </a>
             </div>
         </div>
@@ -498,8 +535,8 @@ $statusLabelMap = [
 <?= $this->endSection() ?>
 
 <?= $this->section('scripts') ?>
-<?php if ($trendChart['labels'] !== []): ?>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<?php if ($trendChart['labels'] !== [] || ($kpis['total_attempts'] ?? 0) > 0): ?>
+<script src="<?= base_url('assets/js/chart.umd.min.js') ?>"></script>
 <?php endif; ?>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
@@ -587,6 +624,56 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
     });
+
+    const radarCtx = document.getElementById('skdRadarChart');
+    if (radarCtx && typeof Chart !== 'undefined') {
+        if (window._cpnsRadarChart && typeof window._cpnsRadarChart.destroy === 'function') {
+            window._cpnsRadarChart.destroy();
+        }
+        const avgTwkPct = Math.min(100, Math.round((<?= json_encode((float) $kpis['avg_twk']) ?> / 150) * 100));
+        const avgTiuPct = Math.min(100, Math.round((<?= json_encode((float) $kpis['avg_tiu']) ?> / 175) * 100));
+        const avgTkpPct = Math.min(100, Math.round((<?= json_encode((float) $kpis['avg_tkp']) ?> / 225) * 100));
+        window._cpnsRadarChart = new Chart(radarCtx, {
+            type: 'radar',
+            data: {
+                labels: ['TWK (% Maks)', 'TIU (% Maks)', 'TKP (% Maks)'],
+                datasets: [
+                    {
+                        label: 'Rata-rata Anda',
+                        data: [avgTwkPct, avgTiuPct, avgTkpPct],
+                        backgroundColor: 'rgba(13, 148, 136, 0.20)',
+                        borderColor: '#0d9488',
+                        pointBackgroundColor: '#0d9488',
+                        borderWidth: 2
+                    },
+                    {
+                        label: 'Ambang Batas BKN',
+                        data: [43, 46, 74],
+                        backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                        borderColor: '#f59e0b',
+                        borderDash: [4, 4],
+                        pointBackgroundColor: '#f59e0b',
+                        borderWidth: 1.5
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } }
+                },
+                scales: {
+                    r: {
+                        min: 0,
+                        max: 100,
+                        ticks: { display: false, stepSize: 25 },
+                        pointLabels: { font: { size: 11, weight: '600' } }
+                    }
+                }
+            }
+        });
+    }
 });
 </script>
 <?= $this->endSection() ?>

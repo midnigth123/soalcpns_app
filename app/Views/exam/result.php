@@ -89,6 +89,39 @@
 </div>
 <?php endif; ?>
 
+<!-- Analisis Manajemen Waktu CAT -->
+<?php if (! empty($timeAnalysis) && ($timeAnalysis['answered_count'] ?? 0) > 0): ?>
+<div class="card mb-4">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span class="fw-bold"><i class="bi bi-speedometer2 text-primary me-1"></i> Analisis Manajemen Waktu CAT</span>
+        <span class="small text-muted">
+            Total durasi: <strong><?= esc(gmdate('H:i:s', max(0, (int) $timeAnalysis['total_duration_sec']))) ?></strong>
+            &bull; Rata-rata: <strong><?= esc($timeAnalysis['avg_sec_per_q']) ?> detik/soal</strong>
+        </span>
+    </div>
+    <div class="card-body p-3 p-lg-4">
+        <div class="row g-3">
+            <?php foreach (($timeAnalysis['by_category'] ?? []) as $cCode => $cStat): ?>
+                <?php if (($cStat['answered'] ?? 0) > 0): ?>
+                    <div class="col-md-4">
+                        <div class="p-3 rounded-3 bg-light border d-flex justify-content-between align-items-center">
+                            <div>
+                                <div class="fw-bold text-dark"><?= esc($cCode) ?></div>
+                                <div class="small text-muted"><?= esc($cStat['answered']) ?> soal dijawab</div>
+                            </div>
+                            <div class="text-end">
+                                <div class="fw-bold text-primary font-mono-timer"><?= esc($cStat['avg_sec']) ?> dtk/soal</div>
+                                <div class="small text-muted">~<?= esc((int) ceil($cStat['total_sec'] / 60)) ?> menit</div>
+                            </div>
+                        </div>
+                    </div>
+                <?php endif; ?>
+            <?php endforeach; ?>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
 <!-- Pembahasan Soal -->
 <h5 class="fw-bold mb-3">Pembahasan Per Soal</h5>
 <?php foreach ($questions as $idx => $q): ?>
@@ -97,6 +130,7 @@
     $selectedId   = (int) ($userAns['selected_option_id'] ?? 0);
     $scoreEarned  = (int) ($userAns['score_earned'] ?? 0);
     $isBookmarked = ! empty($bookmarkedMap[(int) $q['id']]);
+    $savedNote    = (string) ($bookmarkedNotes[(int) $q['id']] ?? '');
     ?>
     <div class="card mb-3">
         <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -145,10 +179,21 @@
             </ul>
 
             <?php if (! empty($q['explanation'])): ?>
-                <div class="p-3 rounded-3 small" style="background: rgba(79, 70, 229, 0.06); border: 1px solid rgba(79, 70, 229, 0.15);">
+                <div class="p-3 rounded-3 small mb-3" style="background: rgba(79, 70, 229, 0.06); border: 1px solid rgba(79, 70, 229, 0.15);">
                     <strong class="text-primary">Pembahasan:</strong> <?= nl2br(esc($q['explanation'])) ?>
                 </div>
             <?php endif; ?>
+
+            <div class="bookmark-note-box <?= $isBookmarked ? '' : 'd-none' ?>" id="noteBox_<?= esc($q['id']) ?>">
+                <label class="form-label small fw-semibold text-secondary mb-1">
+                    <i class="bi bi-journal-bookmark text-warning me-1"></i>Catatan Pribadi (Bookmark):
+                </label>
+                <div class="input-group input-group-sm">
+                    <input type="text" class="form-control bookmark-note-input" data-question-id="<?= esc($q['id']) ?>"
+                           maxlength="255" placeholder="Tulis rumus cepat atau ringkasan poin penting..." value="<?= esc($savedNote) ?>">
+                    <button type="button" class="btn btn-outline-primary btn-save-note" data-question-id="<?= esc($q['id']) ?>">Simpan Catatan</button>
+                </div>
+            </div>
         </div>
     </div>
 <?php endforeach; ?>
@@ -180,8 +225,42 @@ document.addEventListener('DOMContentLoaded', () => {
                     const marked = Boolean(data.bookmarked);
                     btn.className = `btn btn-sm ${marked ? 'btn-warning text-dark' : 'btn-outline-warning text-dark'} btn-bookmark-result`;
                     btn.innerHTML = `<i class="bi bi-${marked ? 'bookmark-fill' : 'bookmark'} me-1"></i><span>${marked ? 'Tersimpan' : 'Bookmark'}</span>`;
+                    document.getElementById(`noteBox_${qId}`)?.classList.toggle('d-none', !marked);
                 } else if (window.CpnsUI) {
                     window.CpnsUI.alert({ title: 'Bookmark', message: data.message || 'Gagal memperbarui bookmark.', variant: 'warning' });
+                }
+            } catch (e) {
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    });
+
+    document.querySelectorAll('.btn-save-note').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            const qId = btn.dataset.questionId;
+            const input = document.querySelector(`.bookmark-note-input[data-question-id="${qId}"]`);
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+            const csrfHeader = document.querySelector('meta[name="csrf-header"]')?.getAttribute('content') || 'X-CSRF-TOKEN';
+            btn.disabled = true;
+            try {
+                const res = await fetch(`${bookmarkBase}/${qId}/note`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        [csrfHeader]: csrfToken,
+                    },
+                    body: new URLSearchParams({ note: input ? input.value : '' }).toString(),
+                });
+                const data = await res.json();
+                if (data.csrf_hash) {
+                    document.querySelector('meta[name="csrf-token"]')?.setAttribute('content', data.csrf_hash);
+                }
+                if (res.ok && data.status === 'ok') {
+                    const old = btn.textContent;
+                    btn.textContent = 'Tersimpan!';
+                    setTimeout(() => { btn.textContent = old; }, 1400);
                 }
             } catch (e) {
             } finally {

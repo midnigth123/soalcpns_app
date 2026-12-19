@@ -37,6 +37,7 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
     $routes->get('latihan/review', 'PracticeController::review');
     $routes->post('latihan/check-answer', 'PracticeController::checkAnswer');
     $routes->post('soal/bookmark/(:num)', 'PracticeController::toggleBookmark/$1');
+    $routes->post('soal/bookmark/(:num)/note', 'PracticeController::saveBookmarkNote/$1');
 
     // Modul Try Out & Simulasi CAT
     $routes->get('tryout', 'TryoutController::index');
@@ -56,6 +57,7 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
     $routes->post('upgrade/voucher', 'UpgradeController::applyVoucher');
     $routes->post('upgrade/voucher/clear', 'UpgradeController::clearVoucher');
     $routes->post('upgrade/pay', 'UpgradeController::createMidtransPayment');
+    $routes->get('upgrade/invoice/(:segment)', 'UpgradeController::invoice/$1');
     $routes->get('upgrade/check/(:segment)', static fn () => redirect()->to('/upgrade'));
     $routes->post('upgrade/check/(:segment)', 'UpgradeController::checkMidtransStatus/$1');
     $routes->post('upgrade/submit', 'UpgradeController::submitOrder');
@@ -64,6 +66,7 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
     $routes->get('profile', 'ProfileController::index');
     $routes->post('profile/update', 'ProfileController::updateProfile');
     $routes->post('profile/password', 'ProfileController::updatePassword');
+    $routes->post('profile/referral/generate', 'ProfileController::generateReferral');
 });
 
 // Area Khusus Admin

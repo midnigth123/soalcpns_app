@@ -3,20 +3,42 @@
 namespace App\Controllers;
 
 use App\Models\UserModel;
+use App\Models\VoucherModel;
 use CodeIgniter\HTTP\RedirectResponse;
 
 class ProfileController extends BaseController
 {
     public function index(): string
     {
-        $userId    = (int) session()->get('user_id');
-        $userModel = new UserModel();
-        $user      = $userModel->find($userId);
+        $userId       = (int) session()->get('user_id');
+        $userModel    = new UserModel();
+        $voucherModel = new VoucherModel();
+        $user         = $userModel->findPublicProfileById($userId);
+        $hasPremium   = $userModel->isUserPremium($user);
+        $referral     = $voucherModel->where('referrer_user_id', $userId)->orderBy('id', 'ASC')->first();
+        $refStats     = $voucherModel->getReferralStatsForUser($userId);
 
         return view('profile/index', [
-            'title' => 'Profil Peserta',
-            'user'  => $user,
+            'title'      => 'Profil Peserta',
+            'user'       => $user,
+            'hasPremium' => $hasPremium,
+            'referral'   => $referral,
+            'refStats'   => $refStats,
         ]);
+    }
+
+    public function generateReferral(): RedirectResponse
+    {
+        $userId       = (int) session()->get('user_id');
+        $user         = (new UserModel())->findPublicProfileById($userId);
+        $voucherModel = new VoucherModel();
+
+        $voucher = $voucherModel->getOrCreateReferralForUser($userId, (string) ($user['name'] ?? ''));
+        if ($voucher === null) {
+            return redirect()->to('/profile')->with('error', 'Gagal membuat kode referral pribadi.');
+        }
+
+        return redirect()->to('/profile')->with('success', 'Kode referral Anda (' . $voucher['code'] . ') siap dibagikan!');
     }
 
     public function updateProfile(): RedirectResponse

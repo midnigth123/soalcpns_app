@@ -14,8 +14,12 @@ class PaymentOrderModel extends Model
         'user_id',
         'order_code',
         'amount',
+        'plan_type',
+        'plan_days',
         'voucher_code',
         'discount_amount',
+        'referrer_user_id',
+        'referral_commission',
         'payment_method',
         'gateway',
         'snap_token',
@@ -31,7 +35,7 @@ class PaymentOrderModel extends Model
 
     public function getLatestPendingByUser(int $userId): ?array
     {
-        return $this->select('id, order_code, amount, voucher_code, discount_amount, payment_method, gateway, snap_token, payment_url, gateway_status, created_at')
+        return $this->select('id, order_code, amount, plan_type, plan_days, voucher_code, discount_amount, payment_method, gateway, snap_token, payment_url, gateway_status, created_at')
             ->where('user_id', $userId)
             ->where('status', 'pending')
             ->orderBy('id', 'DESC')
