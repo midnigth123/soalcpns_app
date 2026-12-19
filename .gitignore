@@ -2,6 +2,7 @@
 .env
 *.env
 !.env.example
+*.sql
 writable/uploads/payment_settings.json
 writable/uploads/email_settings.json
 public/null/

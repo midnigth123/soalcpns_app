@@ -2,6 +2,7 @@
 .gitignore
 .env
 *.env
+*.sql
 .DS_Store
 Thumbs.db
 .phpunit.result.cache
