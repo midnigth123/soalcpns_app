@@ -239,7 +239,7 @@ class AnalyticsService
                 ->groupEnd()
                 ->orGroupStart()
                     ->where('q.scoring_type !=', 'scale')
-                    ->where('exa.is_correct', 0)
+                    ->where('exa.score_earned <=', 0)
                 ->groupEnd()
             ->groupEnd()
             ->get()

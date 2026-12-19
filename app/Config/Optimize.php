@@ -26,5 +26,5 @@ class Optimize
      *
      * @see https://codeigniter.com/user_guide/concepts/autoloader.html#file-locator-caching
      */
-    public bool $locatorCacheEnabled = true;
+    public bool $locatorCacheEnabled = false;
 }
