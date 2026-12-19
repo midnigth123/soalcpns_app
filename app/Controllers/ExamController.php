@@ -4,6 +4,7 @@ namespace App\Controllers;
 
 use App\Models\ExamAnswerModel;
 use App\Models\ExamAttemptModel;
+use App\Models\QuestionBookmarkModel;
 use App\Models\QuestionOptionModel;
 use App\Models\TryoutPackageModel;
 use App\Models\TryoutPackageQuestionModel;
@@ -27,6 +28,11 @@ class ExamController extends BaseController
     public function start(int $packageId): RedirectResponse
     {
         $userId = (int) session()->get('user_id');
+
+        $throttler = \Config\Services::throttler();
+        if ($throttler->check('exam_start_' . $userId, 15, MINUTE) === false) {
+            return redirect()->back()->with('error', 'Terlalu banyak permintaan memulai ujian. Silakan tunggu beberapa detik.');
+        }
 
         try {
             $attempt = $this->examService->startOrResumeAttempt($userId, $packageId);
@@ -265,6 +271,7 @@ class ExamController extends BaseController
         unset($q);
 
         $passingSnapshot = json_decode((string) ($attempt['passing_snapshot'] ?? ''), true);
+        $bookmarkedMap   = (new QuestionBookmarkModel())->getBookmarkedMapForUser($userId);
 
         return view('exam/result', [
             'title'           => 'Hasil & Pembahasan - ' . ($package['title'] ?? 'Try Out CPNS'),
@@ -272,6 +279,7 @@ class ExamController extends BaseController
             'package'         => $package,
             'questions'       => $questions,
             'passingSnapshot' => is_array($passingSnapshot) ? $passingSnapshot : [],
+            'bookmarkedMap'   => $bookmarkedMap,
         ]);
     }
 }

@@ -80,6 +80,17 @@ class ExamScoringService
             $this->finalizeAttempt((int) $activeAttempt['id'], 'expired');
         }
 
+        // Validasi jadwal event (upcoming / ended) hanya saat membuat sesi baru
+        $schedule = $this->packageModel->getScheduleState($package);
+        if ($schedule['status'] === 'upcoming') {
+            $this->db->transComplete();
+            throw new RuntimeException('Paket Try Out terjadwal ini dibuka pada ' . Time::parse((string) $schedule['starts_at'], 'Asia/Jakarta')->format('d M Y H:i') . ' WIB.');
+        }
+        if ($schedule['status'] === 'ended') {
+            $this->db->transComplete();
+            throw new RuntimeException('Jadwal pengerjaan paket Try Out event ini telah berakhir.');
+        }
+
         $now    = Time::now('Asia/Jakarta');
         $endsAt = $now->addMinutes((int) $package['duration_minutes']);
 
@@ -376,6 +387,8 @@ class ExamScoringService
         if (! $this->db->transStatus()) {
             throw new RuntimeException('Gagal menyimpan hasil akhir ujian.');
         }
+
+        AnalyticsService::invalidateUserCache((int) $attempt['user_id']);
 
         return $this->attemptModel->find($attemptId);
     }

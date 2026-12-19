@@ -47,7 +47,17 @@
                 <?php foreach ($packages as $pkg): ?>
                     <?php $isPrem = ($pkg['access_level'] ?? 'free') === 'premium'; ?>
                     <tr>
-                        <td class="fw-semibold"><?= esc($pkg['title']) ?></td>
+                        <td class="fw-semibold">
+                            <?= esc($pkg['title']) ?>
+                            <?php if (! empty($pkg['starts_at']) || ! empty($pkg['ends_at'])): ?>
+                                <div class="small fw-normal text-info-emphasis mt-1">
+                                    <i class="bi bi-calendar-event me-1"></i>
+                                    <?= ! empty($pkg['starts_at']) ? esc(date('d M Y H:i', strtotime((string) $pkg['starts_at']))) : 'Sekarang' ?>
+                                    &ndash;
+                                    <?= ! empty($pkg['ends_at']) ? esc(date('d M Y H:i', strtotime((string) $pkg['ends_at']))) : 'Terbuka' ?> WIB
+                                </div>
+                            <?php endif; ?>
+                        </td>
                         <td>
                             <span class="badge bg-info-subtle text-dark border">
                                 <?= $pkg['package_type'] === 'tryout_akbar' ? 'Try Out Akbar' : 'Latihan ' . esc($pkg['category_code'] ?? '') ?>
@@ -86,7 +96,9 @@
                                     data-cat="<?= esc($pkg['category_id'] ?? '') ?>"
                                     data-duration="<?= esc($pkg['duration_minutes']) ?>"
                                     data-access="<?= esc($pkg['access_level'] ?? 'free') ?>"
-                                    data-active="<?= (int) $pkg['is_active'] ?>">
+                                    data-active="<?= (int) $pkg['is_active'] ?>"
+                                    data-starts="<?= ! empty($pkg['starts_at']) ? esc(date('Y-m-d\TH:i', strtotime((string) $pkg['starts_at']))) : '' ?>"
+                                    data-ends="<?= ! empty($pkg['ends_at']) ? esc(date('Y-m-d\TH:i', strtotime((string) $pkg['ends_at']))) : '' ?>">
                                 Edit
                             </button>
                             <form action="<?= site_url('admin/packages/' . $pkg['id'] . '/toggle-access') ?>" method="post" class="m-0">
@@ -149,6 +161,16 @@
                         <?php endforeach; ?>
                     </select>
                 </div>
+                <div class="row g-2 mb-3">
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Jadwal Mulai (Opsional)</label>
+                        <input type="datetime-local" name="starts_at" id="epStarts" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Jadwal Selesai (Opsional)</label>
+                        <input type="datetime-local" name="ends_at" id="epEnds" class="form-control form-control-sm">
+                    </div>
+                </div>
                 <div class="mb-3">
                     <label class="form-label small fw-semibold">Deskripsi</label>
                     <textarea name="description" id="epDesc" rows="2" class="form-control"></textarea>
@@ -195,6 +217,8 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('epCat').value = btn.dataset.cat || '';
             document.getElementById('epAccess').value = btn.dataset.access || 'free';
             document.getElementById('epActive').checked = btn.dataset.active === '1';
+            document.getElementById('epStarts').value = btn.dataset.starts || '';
+            document.getElementById('epEnds').value = btn.dataset.ends || '';
             toggleCatWrap();
         });
     });

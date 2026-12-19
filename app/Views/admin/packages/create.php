@@ -45,6 +45,14 @@
                         <option value="free" <?= $oldAccess === 'free' ? 'selected' : '' ?>>Gratis (Free)</option>
                     </select>
                 </div>
+                <div class="col-md-3">
+                    <label class="form-label">Jadwal Mulai Event <span class="text-muted small">(Opsional)</span></label>
+                    <input type="datetime-local" name="starts_at" class="form-control" value="<?= esc((string) old('starts_at', '')) ?>">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label">Jadwal Selesai Event <span class="text-muted small">(Opsional)</span></label>
+                    <input type="datetime-local" name="ends_at" class="form-control" value="<?= esc((string) old('ends_at', '')) ?>">
+                </div>
                 <div class="col-12">
                     <label class="form-label">Deskripsi</label>
                     <textarea name="description" rows="3" class="form-control"><?= esc((string) old('description', '', false)) ?></textarea>

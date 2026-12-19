@@ -34,18 +34,36 @@ class ExamAttemptModel extends Model
             ->first();
     }
 
-    public function getHistoryByUser(int $userId, int $limit = 100): array
+    public function getHistoryByUser(int $userId, int $limit = 100, ?string $packageType = null, bool $lightweight = false): array
     {
-        $builder = $this->select('exam_attempts.*, tryout_packages.title AS package_title, tryout_packages.package_type, tryout_packages.duration_minutes')
+        $cols = $lightweight
+            ? 'exam_attempts.id, exam_attempts.tryout_package_id, exam_attempts.started_at, exam_attempts.ends_at, exam_attempts.submitted_at, exam_attempts.status, exam_attempts.twk_score, exam_attempts.tiu_score, exam_attempts.tkp_score, exam_attempts.total_score, exam_attempts.is_passed, tryout_packages.title AS package_title, tryout_packages.package_type, tryout_packages.duration_minutes'
+            : 'exam_attempts.*, tryout_packages.title AS package_title, tryout_packages.package_type, tryout_packages.duration_minutes';
+
+        $builder = $this->select($cols)
             ->join('tryout_packages', 'tryout_packages.id = exam_attempts.tryout_package_id')
             ->where('exam_attempts.user_id', $userId)
             ->orderBy('exam_attempts.id', 'DESC');
+
+        if ($packageType !== null && in_array($packageType, ['tryout_akbar', 'latihan_kategori'], true)) {
+            $builder->where('tryout_packages.package_type', $packageType);
+        }
 
         if ($limit > 0) {
             $builder->limit($limit);
         }
 
         return $builder->findAll();
+    }
+
+    public function getActiveInProgressByUser(int $userId): array
+    {
+        return $this->select('exam_attempts.id, exam_attempts.tryout_package_id, exam_attempts.started_at, exam_attempts.ends_at, exam_attempts.status, tryout_packages.title AS package_title, tryout_packages.package_type, tryout_packages.duration_minutes')
+            ->join('tryout_packages', 'tryout_packages.id = exam_attempts.tryout_package_id')
+            ->where('exam_attempts.user_id', $userId)
+            ->where('exam_attempts.status', 'in_progress')
+            ->orderBy('exam_attempts.id', 'DESC')
+            ->findAll();
     }
 
     public function getAllWithUserAndPackage(int $limit = 150): array

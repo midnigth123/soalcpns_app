@@ -8,7 +8,10 @@
         <h3 class="fw-bold mb-1">Rekap Nilai &amp; Pembahasan</h3>
         <p class="text-muted mb-0"><?= esc($package['title'] ?? 'Try Out CPNS') ?></p>
     </div>
-    <div class="d-flex gap-2">
+    <div class="d-flex flex-wrap gap-2">
+        <a href="<?= site_url('latihan/review?mode=wrong') ?>" class="btn btn-outline-danger">
+            <i class="bi bi-arrow-repeat me-1"></i> Ulangi Soal Salah
+        </a>
         <a href="<?= site_url('ranking?package_id=' . ($attempt['tryout_package_id'] ?? '')) ?>" class="btn btn-light border">
             <i class="bi bi-trophy text-warning me-1"></i> Lihat Peringkat
         </a>
@@ -90,16 +93,26 @@
 <h5 class="fw-bold mb-3">Pembahasan Per Soal</h5>
 <?php foreach ($questions as $idx => $q): ?>
     <?php
-    $userAns     = $q['user_answer'];
-    $selectedId  = (int) ($userAns['selected_option_id'] ?? 0);
-    $scoreEarned = (int) ($userAns['score_earned'] ?? 0);
+    $userAns      = $q['user_answer'];
+    $selectedId   = (int) ($userAns['selected_option_id'] ?? 0);
+    $scoreEarned  = (int) ($userAns['score_earned'] ?? 0);
+    $isBookmarked = ! empty($bookmarkedMap[(int) $q['id']]);
     ?>
     <div class="card mb-3">
-        <div class="card-header d-flex justify-content-between align-items-center">
+        <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
             <span class="fw-bold">Nomor <?= $idx + 1 ?> <span class="badge bg-light text-dark border ms-1"><?= esc($q['category_code']) ?></span></span>
-            <span class="badge rounded-pill bg-<?= $scoreEarned > 0 ? 'success-subtle text-success-emphasis' : 'secondary-subtle text-secondary-emphasis' ?> px-3 py-2">
-                Skor Diperoleh: +<?= esc($scoreEarned) ?>
-            </span>
+            <div class="d-flex align-items-center gap-2">
+                <span class="badge rounded-pill bg-<?= $scoreEarned > 0 ? 'success-subtle text-success-emphasis' : 'secondary-subtle text-secondary-emphasis' ?> px-3 py-2">
+                    Skor Diperoleh: +<?= esc($scoreEarned) ?>
+                </span>
+                <button type="button"
+                        class="btn btn-sm <?= $isBookmarked ? 'btn-warning text-dark' : 'btn-outline-warning text-dark' ?> btn-bookmark-result"
+                        data-question-id="<?= esc($q['id']) ?>"
+                        title="Simpan ke Bookmark">
+                    <i class="bi bi-<?= $isBookmarked ? 'bookmark-fill' : 'bookmark' ?> me-1"></i>
+                    <span><?= $isBookmarked ? 'Tersimpan' : 'Bookmark' ?></span>
+                </button>
+            </div>
         </div>
         <div class="card-body p-4">
             <p class="mb-3 lh-lg"><?= nl2br(esc($q['question_text'])) ?></p>
@@ -139,4 +152,43 @@
         </div>
     </div>
 <?php endforeach; ?>
+<?= $this->endSection() ?>
+
+<?= $this->section('scripts') ?>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const bookmarkBase = <?= json_encode(rtrim(site_url('soal/bookmark'), '/')) ?>;
+    document.querySelectorAll('.btn-bookmark-result').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            const qId = btn.dataset.questionId;
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+            const csrfHeader = document.querySelector('meta[name="csrf-header"]')?.getAttribute('content') || 'X-CSRF-TOKEN';
+            btn.disabled = true;
+            try {
+                const res = await fetch(`${bookmarkBase}/${qId}`, {
+                    method: 'POST',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        [csrfHeader]: csrfToken,
+                    },
+                });
+                const data = await res.json();
+                if (data.csrf_hash) {
+                    document.querySelector('meta[name="csrf-token"]')?.setAttribute('content', data.csrf_hash);
+                }
+                if (res.ok && data.status === 'ok') {
+                    const marked = Boolean(data.bookmarked);
+                    btn.className = `btn btn-sm ${marked ? 'btn-warning text-dark' : 'btn-outline-warning text-dark'} btn-bookmark-result`;
+                    btn.innerHTML = `<i class="bi bi-${marked ? 'bookmark-fill' : 'bookmark'} me-1"></i><span>${marked ? 'Tersimpan' : 'Bookmark'}</span>`;
+                } else if (window.CpnsUI) {
+                    window.CpnsUI.alert({ title: 'Bookmark', message: data.message || 'Gagal memperbarui bookmark.', variant: 'warning' });
+                }
+            } catch (e) {
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    });
+});
+</script>
 <?= $this->endSection() ?>

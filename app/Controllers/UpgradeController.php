@@ -5,6 +5,7 @@ namespace App\Controllers;
 use App\Models\PaymentOrderModel;
 use App\Models\TryoutPackageModel;
 use App\Models\UserModel;
+use App\Models\VoucherModel;
 use App\Services\MidtransService;
 use App\Services\PaymentSettingsService;
 use CodeIgniter\Exceptions\PageNotFoundException;
@@ -52,8 +53,10 @@ class UpgradeController extends BaseController
         $uniqueCode = (int) (session()->get('upgrade_unique_code') ?: random_int(101, 899));
         session()->set('upgrade_unique_code', $uniqueCode);
 
-        $basePrice    = (int) $settings['price'];
-        $uniqueAmount = $basePrice + $uniqueCode;
+        $basePrice      = (int) $settings['price'];
+        $pricing        = $this->resolveSessionVoucherPricing($basePrice);
+        $finalPrice     = $pricing['final_price'];
+        $uniqueAmount   = $finalPrice + $uniqueCode;
 
         return view('upgrade/index', [
             'title'              => 'Upgrade Akun Premium',
@@ -62,6 +65,9 @@ class UpgradeController extends BaseController
             'orders'             => $orders,
             'premiumCount'       => $premiumCount,
             'price'              => $basePrice,
+            'finalPrice'         => $finalPrice,
+            'discountAmount'     => $pricing['discount_amount'],
+            'appliedVoucher'     => $pricing['voucher'],
             'uniqueCode'         => $uniqueCode,
             'uniqueAmount'       => $uniqueAmount,
             'settings'           => $settings,
@@ -70,9 +76,76 @@ class UpgradeController extends BaseController
         ]);
     }
 
+    public function applyVoucher(): RedirectResponse
+    {
+        $code        = strtoupper(trim((string) ($this->request->getPost('voucher_code') ?? '')));
+        $basePrice   = (int) ((new PaymentSettingsService())->getSettings()['price'] ?? 49000);
+        $voucherSvc  = new VoucherModel();
+        $voucher     = $voucherSvc->findByCode($code);
+        $eval        = $voucherSvc->evaluateForPrice($voucher, $basePrice);
+
+        if (! $eval['valid']) {
+            session()->remove('upgrade_voucher_code');
+            return redirect()->to('/upgrade')->with('error', $eval['message']);
+        }
+
+        session()->set('upgrade_voucher_code', $code);
+        return redirect()->to('/upgrade')->with(
+            'success',
+            "Voucher {$code} berhasil diterapkan! Diskon Rp" . number_format($eval['discount_amount'], 0, ',', '.') . '.'
+        );
+    }
+
+    public function clearVoucher(): RedirectResponse
+    {
+        session()->remove('upgrade_voucher_code');
+        return redirect()->to('/upgrade')->with('info', 'Kode voucher dihapus.');
+    }
+
+    /**
+     * @return array{discount_amount: int, final_price: int, voucher: ?array}
+     */
+    private function resolveSessionVoucherPricing(int $basePrice): array
+    {
+        $sessionCode = strtoupper(trim((string) (session()->get('upgrade_voucher_code') ?? '')));
+        if ($sessionCode === '') {
+            return [
+                'discount_amount' => 0,
+                'final_price'     => $basePrice,
+                'voucher'         => null,
+            ];
+        }
+
+        $voucherModel = new VoucherModel();
+        $eval         = $voucherModel->evaluateForPrice($voucherModel->findByCode($sessionCode), $basePrice);
+        if (! $eval['valid']) {
+            session()->remove('upgrade_voucher_code');
+            return [
+                'discount_amount' => 0,
+                'final_price'     => $basePrice,
+                'voucher'         => null,
+            ];
+        }
+
+        return [
+            'discount_amount' => $eval['discount_amount'],
+            'final_price'     => $eval['final_price'],
+            'voucher'         => $eval['voucher'],
+        ];
+    }
+
     public function createMidtransPayment(): ResponseInterface
     {
         $userId      = (int) session()->get('user_id');
+
+        $throttler = \Config\Services::throttler();
+        if ($throttler->check('pay_init_' . $userId, 15, MINUTE) === false) {
+            return $this->response->setStatusCode(429)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Terlalu banyak permintaan pembayaran. Silakan tunggu sebentar.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
         $userModel   = new UserModel();
         $orderModel  = new PaymentOrderModel();
         $settingsSvc = new PaymentSettingsService();
@@ -112,16 +185,21 @@ class UpgradeController extends BaseController
             ]);
         }
 
+        $pricing        = $this->resolveSessionVoucherPricing($basePrice);
+        $finalPrice     = $pricing['final_price'];
+        $discountAmount = $pricing['discount_amount'];
+        $voucherCode    = $pricing['voucher'] !== null ? (string) $pricing['voucher']['code'] : null;
+
         $user         = $userModel->find($userId) ?? [];
         $isProd       = ! empty($settings['midtrans_is_production']);
         $expectedHost = $isProd ? 'app.midtrans.com' : 'app.sandbox.midtrans.com';
 
-        // Gunakan ulang order Midtrans pending yang masih baru (< 10 menit), cocok environment-nya, dan belum expired
+        // Gunakan ulang order Midtrans pending yang masih baru (< 10 menit), nominal & voucher cocok, dan belum expired
         $cutoff   = date('Y-m-d H:i:s', time() - 600);
         $existing = $orderModel->where('user_id', $userId)
             ->where('gateway', 'midtrans')
             ->where('status', 'pending')
-            ->where('amount', $basePrice)
+            ->where('amount', $finalPrice)
             ->where('created_at >=', $cutoff)
             ->orderBy('id', 'DESC')
             ->first();
@@ -162,13 +240,15 @@ class UpgradeController extends BaseController
 
         $orderCode = 'CPNS-' . date('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
         $orderData = [
-            'user_id'        => $userId,
-            'order_code'     => $orderCode,
-            'amount'         => $basePrice,
-            'payment_method' => 'Midtrans (QRIS / E-Wallet / VA)',
-            'gateway'        => 'midtrans',
-            'status'         => 'pending',
-            'notes'          => 'Checkout otomatis via Midtrans Snap',
+            'user_id'         => $userId,
+            'order_code'      => $orderCode,
+            'amount'          => $finalPrice,
+            'voucher_code'    => $voucherCode,
+            'discount_amount' => $discountAmount,
+            'payment_method'  => 'Midtrans (QRIS / E-Wallet / VA)',
+            'gateway'         => 'midtrans',
+            'status'          => 'pending',
+            'notes'           => $voucherCode !== null ? 'Checkout Midtrans Snap (Voucher: ' . $voucherCode . ')' : 'Checkout otomatis via Midtrans Snap',
         ];
 
         $orderId = $orderModel->insert($orderData, true);
@@ -327,20 +407,25 @@ class UpgradeController extends BaseController
             return redirect()->back()->withInput()->with('error', 'File bukti pembayaran tidak valid.');
         }
 
-        $uniqueCode   = (int) (session()->get('upgrade_unique_code') ?: random_int(101, 899));
-        $finalAmount  = (int) $settings['price'] + $uniqueCode;
+        $uniqueCode     = (int) (session()->get('upgrade_unique_code') ?: random_int(101, 899));
+        $pricing        = $this->resolveSessionVoucherPricing((int) $settings['price']);
+        $finalAmount    = $pricing['final_price'] + $uniqueCode;
+        $voucherCode    = $pricing['voucher'] !== null ? (string) $pricing['voucher']['code'] : null;
+        $discountAmount = $pricing['discount_amount'];
 
         $orderModel = new PaymentOrderModel();
         $orderCode  = 'CPNS-' . date('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
 
         $insertedId = $orderModel->insert([
-            'user_id'        => $userId,
-            'order_code'     => $orderCode,
-            'amount'         => $finalAmount,
-            'payment_method' => trim((string) $this->request->getPost('payment_method')),
-            'payment_proof'  => $proofName,
-            'notes'          => trim((string) $this->request->getPost('notes')),
-            'status'         => 'pending',
+            'user_id'         => $userId,
+            'order_code'      => $orderCode,
+            'amount'          => $finalAmount,
+            'voucher_code'    => $voucherCode,
+            'discount_amount' => $discountAmount,
+            'payment_method'  => trim((string) $this->request->getPost('payment_method')),
+            'payment_proof'   => $proofName,
+            'notes'           => trim((string) $this->request->getPost('notes')),
+            'status'          => 'pending',
         ], true);
 
         if (! $insertedId) {
@@ -349,6 +434,7 @@ class UpgradeController extends BaseController
         }
 
         session()->remove('upgrade_unique_code');
+        session()->remove('upgrade_voucher_code');
 
         return redirect()->to('/upgrade')->with('success', "Konfirmasi pembayaran {$orderCode} (Rp" . number_format($finalAmount, 0, ',', '.') . ") berhasil dikirim. Menunggu verifikasi Admin.");
     }

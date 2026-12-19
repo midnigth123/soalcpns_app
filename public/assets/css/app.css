@@ -416,6 +416,17 @@ body {
     padding: 0.9rem 1.2rem;
 }
 
+.hero-stat-group {
+    width: 100%;
+}
+
+@media (min-width: 992px) {
+    .hero-stat-group {
+        width: auto;
+        flex-shrink: 0;
+    }
+}
+
 /* Tables */
 .table > thead > tr > th {
     font-size: 0.72rem;

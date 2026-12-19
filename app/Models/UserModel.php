@@ -28,9 +28,14 @@ class UserModel extends Model
             ->first();
     }
 
-    public function hasPremiumAccess(int $userId): bool
+    public function findPublicProfileById(int $userId): ?array
     {
-        $user = $this->find($userId);
+        return $this->select('id, name, email, role, target_instansi, is_premium, premium_until, is_active, created_at')
+            ->find($userId);
+    }
+
+    public function isUserPremium(?array $user): bool
+    {
         if ($user === null) {
             return false;
         }
@@ -39,11 +44,11 @@ class UserModel extends Model
             return true;
         }
 
-        if ((int) ($user['is_premium'] ?? 0) !== 1) {
-            return false;
-        }
+        return (int) ($user['is_premium'] ?? 0) === 1;
+    }
 
-        // Langganan Premium bersifat Lifetime (sekali bayar, aktif selamanya)
-        return true;
+    public function hasPremiumAccess(int $userId): bool
+    {
+        return $this->isUserPremium($this->select('id, role, is_premium')->find($userId));
     }
 }

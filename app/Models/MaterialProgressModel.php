@@ -30,4 +30,29 @@ class MaterialProgressModel extends Model
 
         return $map;
     }
+
+    /**
+     * Hitung jumlah materi terbit yang sudah diselesaikan per kategori.
+     *
+     * @return array<int, int> [category_id => completed_count]
+     */
+    public function getPublishedCompletedCountsByCategory(int $userId): array
+    {
+        $rows = $this->db->table($this->table . ' mp')
+            ->select('m.category_id, COUNT(*) AS completed_count')
+            ->join('materials m', 'm.id = mp.material_id')
+            ->where('mp.user_id', $userId)
+            ->where('mp.is_completed', 1)
+            ->where('m.status', 'published')
+            ->groupBy('m.category_id')
+            ->get()
+            ->getResultArray();
+
+        $counts = [];
+        foreach ($rows as $row) {
+            $counts[(int) $row['category_id']] = (int) $row['completed_count'];
+        }
+
+        return $counts;
+    }
 }

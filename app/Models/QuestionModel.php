@@ -143,4 +143,101 @@ class QuestionModel extends Model
 
         return $ordered;
     }
+
+    /**
+     * Ambil soal yang pernah dijawab salah / skor belum maksimal (TKP < 5) dari riwayat try out selesai & latihan.
+     */
+    public function getWrongQuestionsForUser(int $userId, ?int $onlyCategoryId = null, int $limit = 20): array
+    {
+        $safeLimit = max(1, min(30, $limit));
+
+        $examBuilder = $this->db->table('exam_answers exa')
+            ->select('exa.question_id, MAX(ea.submitted_at) AS last_wrong_at')
+            ->join('exam_attempts ea', 'ea.id = exa.exam_attempt_id')
+            ->join('questions q', 'q.id = exa.question_id')
+            ->where('ea.user_id', $userId)
+            ->whereIn('ea.status', ['completed', 'expired'])
+            ->where('exa.selected_option_id IS NOT NULL', null, false)
+            ->where('q.is_active', 1)
+            ->groupStart()
+                ->groupStart()
+                    ->where('q.scoring_type', 'scale')
+                    ->where('exa.score_earned <', 5)
+                ->groupEnd()
+                ->orGroupStart()
+                    ->where('q.scoring_type !=', 'scale')
+                    ->where('exa.is_correct', 0)
+                ->groupEnd()
+            ->groupEnd()
+            ->groupBy('exa.question_id');
+
+        $practiceBuilder = $this->db->table('practice_logs pl')
+            ->select('pl.question_id, MAX(pl.created_at) AS last_wrong_at')
+            ->join('questions q', 'q.id = pl.question_id')
+            ->where('pl.user_id', $userId)
+            ->where('q.is_active', 1)
+            ->groupStart()
+                ->groupStart()
+                    ->where('q.scoring_type', 'scale')
+                    ->where('pl.score_earned <', 5)
+                ->groupEnd()
+                ->orGroupStart()
+                    ->where('q.scoring_type !=', 'scale')
+                    ->where('pl.is_correct', 0)
+                ->groupEnd()
+            ->groupEnd()
+            ->groupBy('pl.question_id');
+
+        if ($onlyCategoryId !== null && $onlyCategoryId > 0) {
+            $examBuilder->where('q.category_id', $onlyCategoryId);
+            $practiceBuilder->where('q.category_id', $onlyCategoryId);
+        }
+
+        $wrongTimes = [];
+        foreach (array_merge($examBuilder->get()->getResultArray(), $practiceBuilder->get()->getResultArray()) as $row) {
+            $qId  = (int) $row['question_id'];
+            $time = (string) ($row['last_wrong_at'] ?? '');
+            if (! isset($wrongTimes[$qId]) || strcmp($time, $wrongTimes[$qId]) > 0) {
+                $wrongTimes[$qId] = $time;
+            }
+        }
+
+        if ($wrongTimes === []) {
+            return [];
+        }
+
+        arsort($wrongTimes);
+        $selectedIds = array_slice(array_keys($wrongTimes), 0, $safeLimit);
+
+        $rows = $this->select('questions.*, categories.code AS category_code, categories.name AS category_name')
+            ->join('categories', 'categories.id = questions.category_id')
+            ->whereIn('questions.id', $selectedIds)
+            ->findAll();
+
+        $byId = [];
+        foreach ($rows as $row) {
+            $byId[(int) $row['id']] = $row;
+        }
+
+        $ordered = [];
+        foreach ($selectedIds as $id) {
+            if (isset($byId[$id])) {
+                $ordered[] = $byId[$id];
+            }
+        }
+
+        return $ordered;
+    }
+
+    public function hasUserFinishedAttemptWithQuestion(int $userId, int $questionId): bool
+    {
+        $cnt = $this->db->table('exam_answers exa')
+            ->join('exam_attempts ea', 'ea.id = exa.exam_attempt_id')
+            ->where('ea.user_id', $userId)
+            ->whereIn('ea.status', ['completed', 'expired'])
+            ->where('exa.question_id', $questionId)
+            ->countAllResults();
+
+        return $cnt > 0;
+    }
 }

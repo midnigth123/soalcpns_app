@@ -38,6 +38,28 @@ class MaterialModel extends Model
         return $builder->findAll();
     }
 
+    /**
+     * Hitung jumlah materi terbit per kategori tanpa memuat kolom HTML content.
+     *
+     * @return array<int, int> [category_id => total]
+     */
+    public function getPublishedCountsByCategory(): array
+    {
+        $rows = $this->db->table($this->table)
+            ->select('category_id, COUNT(*) AS total')
+            ->where('status', 'published')
+            ->groupBy('category_id')
+            ->get()
+            ->getResultArray();
+
+        $counts = [];
+        foreach ($rows as $row) {
+            $counts[(int) $row['category_id']] = (int) $row['total'];
+        }
+
+        return $counts;
+    }
+
     public function getAllWithCategory(): array
     {
         return $this->select('materials.*, categories.code AS category_code, categories.name AS category_name')

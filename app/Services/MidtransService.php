@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\PaymentOrderModel;
 use App\Models\UserModel;
+use App\Models\VoucherModel;
 use CodeIgniter\I18n\Time;
 use Config\Database;
 use RuntimeException;
@@ -184,6 +185,9 @@ class MidtransService
                     'is_premium'    => 1,
                     'premium_until' => null,
                 ]);
+                if (! empty($lockedOrder['voucher_code'])) {
+                    (new VoucherModel())->incrementUsageByCode((string) $lockedOrder['voucher_code']);
+                }
                 $finalStatus = 'approved';
             } elseif ($targetStatus === 'rejected') {
                 $updateData['status'] = 'rejected';

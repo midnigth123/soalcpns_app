@@ -5,6 +5,7 @@ namespace App\Controllers\Admin;
 use App\Controllers\BaseController;
 use App\Models\PaymentOrderModel;
 use App\Models\UserModel;
+use App\Models\VoucherModel;
 use App\Services\PaymentSettingsService;
 use CodeIgniter\Exceptions\PageNotFoundException;
 use CodeIgniter\HTTP\RedirectResponse;
@@ -26,7 +27,87 @@ class OrderController extends BaseController
             'ordersPager' => $orderModel->pager,
             'orderSearch' => $search,
             'settings'    => $settingsSvc->getSettings(),
+            'vouchers'    => (new VoucherModel())->orderBy('id', 'DESC')->findAll(),
         ]);
+    }
+
+    public function storeVoucher(): RedirectResponse
+    {
+        $rules = [
+            'code'           => 'required|alpha_dash|min_length[3]|max_length[40]',
+            'discount_type'  => 'required|in_list[percent,fixed]',
+            'discount_value' => 'required|is_natural_no_zero',
+            'max_discount'   => 'permit_empty|is_natural',
+            'max_uses'       => 'permit_empty|is_natural_no_zero',
+            'description'    => 'permit_empty|max_length[160]',
+        ];
+
+        if (! $this->validate($rules)) {
+            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+        }
+
+        $code         = strtoupper(trim((string) $this->request->getPost('code')));
+        $discountType = (string) $this->request->getPost('discount_type');
+        $discountVal  = (int) $this->request->getPost('discount_value');
+        if ($discountType === 'percent' && $discountVal > 95) {
+            return redirect()->back()->withInput()->with('error', 'Diskon persentase maksimal 95%.');
+        }
+
+        $voucherModel = new VoucherModel();
+        if ($voucherModel->findByCode($code) !== null) {
+            return redirect()->back()->withInput()->with('error', 'Kode voucher "' . $code . '" sudah digunakan.');
+        }
+
+        $validUntilRaw = trim((string) ($this->request->getPost('valid_until') ?? ''));
+        $validUntil    = null;
+        if ($validUntilRaw !== '') {
+            try {
+                $validUntil = Time::parse($validUntilRaw, 'Asia/Jakarta')->toDateTimeString();
+            } catch (\Throwable $e) {
+                return redirect()->back()->withInput()->with('error', 'Format tanggal kedaluwarsa voucher tidak valid.');
+            }
+        }
+
+        $rawMaxDisc = trim((string) ($this->request->getPost('max_discount') ?? ''));
+        $rawMaxUses = trim((string) ($this->request->getPost('max_uses') ?? ''));
+
+        $voucherModel->insert([
+            'code'           => $code,
+            'description'    => trim((string) ($this->request->getPost('description') ?? '')),
+            'discount_type'  => $discountType,
+            'discount_value' => $discountVal,
+            'max_discount'   => $rawMaxDisc !== '' ? max(0, (int) $rawMaxDisc) : null,
+            'max_uses'       => $rawMaxUses !== '' ? max(1, (int) $rawMaxUses) : null,
+            'used_count'     => 0,
+            'valid_until'    => $validUntil,
+            'is_active'      => 1,
+        ]);
+
+        return redirect()->to('/admin/orders')->with('success', 'Kode voucher "' . $code . '" berhasil ditambahkan.');
+    }
+
+    public function toggleVoucher(int $id): RedirectResponse
+    {
+        $voucherModel = new VoucherModel();
+        $voucher      = $voucherModel->find($id);
+        if ($voucher === null) {
+            return redirect()->back()->with('error', 'Voucher tidak ditemukan.');
+        }
+
+        $voucherModel->update($id, ['is_active' => (int) $voucher['is_active'] === 1 ? 0 : 1]);
+        return redirect()->to('/admin/orders')->with('success', 'Status voucher "' . $voucher['code'] . '" diperbarui.');
+    }
+
+    public function deleteVoucher(int $id): RedirectResponse
+    {
+        $voucherModel = new VoucherModel();
+        $voucher      = $voucherModel->find($id);
+        if ($voucher === null) {
+            return redirect()->back()->with('error', 'Voucher tidak ditemukan.');
+        }
+
+        $voucherModel->delete($id);
+        return redirect()->to('/admin/orders')->with('success', 'Voucher "' . $voucher['code'] . '" dihapus.');
     }
 
     public function saveSettings(): RedirectResponse
@@ -161,6 +242,10 @@ class OrderController extends BaseController
             'is_premium'    => 1,
             'premium_until' => null,
         ]);
+
+        if (! empty($order['voucher_code'])) {
+            (new VoucherModel())->incrementUsageByCode((string) $order['voucher_code']);
+        }
 
         $db->transComplete();
 

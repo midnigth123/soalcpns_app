@@ -110,6 +110,36 @@ $useMidtrans = ($gatewayMode === 'midtrans');
                 <?php endif; ?>
             </div>
             <div class="card-body p-4">
+                <!-- Kode Voucher Promo -->
+                <div class="p-3 rounded-3 border mb-3" style="background: #f8fafc;">
+                    <?php if (! empty($appliedVoucher)): ?>
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <div class="small">
+                                <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle me-1">
+                                    <i class="bi bi-ticket-perforated-fill me-1"></i><?= esc($appliedVoucher['code']) ?>
+                                </span>
+                                <span class="text-success fw-semibold">Hemat Rp<?= number_format((int) ($discountAmount ?? 0), 0, ',', '.') ?></span>
+                                <?php if (! empty($appliedVoucher['description'])): ?>
+                                    <span class="text-muted">&bull; <?= esc($appliedVoucher['description']) ?></span>
+                                <?php endif; ?>
+                            </div>
+                            <form action="<?= site_url('upgrade/voucher/clear') ?>" method="post" class="m-0">
+                                <?= csrf_field() ?>
+                                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2">Hapus</button>
+                            </form>
+                        </div>
+                    <?php else: ?>
+                        <form action="<?= site_url('upgrade/voucher') ?>" method="post" class="d-flex gap-2 align-items-center">
+                            <?= csrf_field() ?>
+                            <div class="input-group input-group-sm">
+                                <span class="input-group-text bg-white"><i class="bi bi-ticket-perforated text-primary"></i></span>
+                                <input type="text" name="voucher_code" class="form-control text-uppercase" placeholder="Punya kode voucher diskon?" maxlength="40" required>
+                                <button type="submit" class="btn btn-outline-primary fw-semibold">Pakai</button>
+                            </div>
+                        </form>
+                    <?php endif; ?>
+                </div>
+
                 <?php if ($useMidtrans): ?>
                     <!-- Ringkasan Pembayaran Otomatis Midtrans -->
                     <div class="p-3 rounded-3 bg-light border mb-4">
@@ -117,6 +147,12 @@ $useMidtrans = ($gatewayMode === 'midtrans');
                             <span>Paket Premium CAT CPNS All-Access</span>
                             <span>Rp<?= number_format($price, 0, ',', '.') ?></span>
                         </div>
+                        <?php if (($discountAmount ?? 0) > 0): ?>
+                            <div class="d-flex justify-content-between align-items-center mb-2 small text-success fw-semibold">
+                                <span>Diskon Voucher (<?= esc($appliedVoucher['code'] ?? '') ?>)</span>
+                                <span>-Rp<?= number_format((int) $discountAmount, 0, ',', '.') ?></span>
+                            </div>
+                        <?php endif; ?>
                         <div class="d-flex justify-content-between align-items-center mb-2 small text-muted">
                             <span>Biaya Admin Platform</span>
                             <span class="text-success fw-semibold">Gratis (Rp0)</span>
@@ -124,7 +160,7 @@ $useMidtrans = ($gatewayMode === 'midtrans');
                         <hr class="my-2">
                         <div class="d-flex justify-content-between align-items-center">
                             <span class="fw-bold">Total Pembayaran</span>
-                            <span class="fs-4 fw-bold font-mono-timer text-primary">Rp<?= number_format($price, 0, ',', '.') ?></span>
+                            <span class="fs-4 fw-bold font-mono-timer text-primary">Rp<?= number_format((int) ($finalPrice ?? $price), 0, ',', '.') ?></span>
                         </div>
                     </div>
 
@@ -146,7 +182,7 @@ $useMidtrans = ($gatewayMode === 'midtrans');
                     <?php if ($midtransConfigured): ?>
                         <div id="midtransFeedback" class="d-none alert rounded-3 small mb-3"></div>
                         <button type="button" id="payWithMidtransBtn" class="btn btn-primary w-100 py-3 fs-6 fw-bold">
-                            <i class="bi bi-credit-card-2-front-fill me-2"></i> Bayar Otomatis Sekarang &mdash; Rp<?= number_format($price, 0, ',', '.') ?>
+                            <i class="bi bi-credit-card-2-front-fill me-2"></i> Bayar Otomatis Sekarang &mdash; Rp<?= number_format((int) ($finalPrice ?? $price), 0, ',', '.') ?>
                         </button>
                     <?php else: ?>
                         <div class="alert alert-warning border-0 rounded-4 mb-0">
@@ -166,6 +202,12 @@ $useMidtrans = ($gatewayMode === 'midtrans');
                             <span>Subtotal Paket Premium</span>
                             <span>Rp<?= number_format($price, 0, ',', '.') ?></span>
                         </div>
+                        <?php if (($discountAmount ?? 0) > 0): ?>
+                            <div class="d-flex justify-content-between align-items-center mb-2 small text-success fw-semibold">
+                                <span>Diskon Voucher (<?= esc($appliedVoucher['code'] ?? '') ?>)</span>
+                                <span>-Rp<?= number_format((int) $discountAmount, 0, ',', '.') ?></span>
+                            </div>
+                        <?php endif; ?>
                         <div class="d-flex justify-content-between align-items-center mb-2 small text-muted">
                             <span>Kode Unik Verifikasi</span>
                             <span>+Rp<?= esc($uniqueCode) ?></span>

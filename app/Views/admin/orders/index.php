@@ -134,6 +134,112 @@ $webhookUrl  = site_url('payment/webhook/midtrans');
     </div>
 </div>
 
+<!-- Manajemen Kode Voucher Promo -->
+<div class="card mb-4">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+            <h6 class="fw-bold mb-0"><i class="bi bi-ticket-perforated-fill text-primary me-1"></i> Manajemen Kode Voucher Diskon</h6>
+            <small class="text-muted">Buat kode promo diskon persentase atau nominal rupiah untuk halaman Upgrade Premium.</small>
+        </div>
+    </div>
+    <div class="card-body p-4">
+        <form action="<?= site_url('admin/orders/vouchers/store') ?>" method="post" class="row g-2 align-items-end mb-4">
+            <?= csrf_field() ?>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold text-secondary">Kode Promo</label>
+                <input type="text" name="code" class="form-control form-control-sm text-uppercase" placeholder="PEJUANG20" maxlength="40" required>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold text-secondary">Tipe</label>
+                <select name="discount_type" class="form-select form-select-sm">
+                    <option value="percent">Persen (%)</option>
+                    <option value="fixed">Potongan (Rp)</option>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold text-secondary">Nilai Diskon</label>
+                <input type="number" name="discount_value" class="form-control form-control-sm" min="1" placeholder="20 / 10000" required>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold text-secondary">Maks Diskon (Rp)</label>
+                <input type="number" name="max_discount" class="form-control form-control-sm" min="0" placeholder="Opsional">
+            </div>
+            <div class="col-md-1">
+                <label class="form-label small fw-semibold text-secondary">Kuota</label>
+                <input type="number" name="max_uses" class="form-control form-control-sm" min="1" placeholder="∞">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold text-secondary">Berlaku Hingga</label>
+                <input type="datetime-local" name="valid_until" class="form-control form-control-sm">
+            </div>
+            <div class="col-md-1">
+                <button type="submit" class="btn btn-sm btn-primary w-100">Buat</button>
+            </div>
+        </form>
+
+        <div class="table-responsive">
+            <table class="table table-sm table-hover align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Kode</th>
+                        <th>Potongan</th>
+                        <th>Terpakai</th>
+                        <th>Masa Berlaku</th>
+                        <th>Status</th>
+                        <th>Aksi</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php if (empty($vouchers)): ?>
+                        <tr><td colspan="6" class="text-center text-muted py-3">Belum ada kode voucher promo.</td></tr>
+                    <?php else: ?>
+                        <?php foreach ($vouchers as $v): ?>
+                            <tr>
+                                <td class="fw-bold font-mono-timer"><?= esc($v['code']) ?></td>
+                                <td class="small">
+                                    <?php if ($v['discount_type'] === 'percent'): ?>
+                                        <strong><?= esc($v['discount_value']) ?>%</strong>
+                                        <?= ! empty($v['max_discount']) ? '(maks Rp' . number_format((int) $v['max_discount'], 0, ',', '.') . ')' : '' ?>
+                                    <?php else: ?>
+                                        <strong>Rp<?= number_format((int) $v['discount_value'], 0, ',', '.') ?></strong>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="small">
+                                    <?= esc($v['used_count']) ?> / <?= $v['max_uses'] !== null ? esc($v['max_uses']) : '&infin;' ?>
+                                </td>
+                                <td class="small text-muted">
+                                    <?= ! empty($v['valid_until']) ? esc(date('d M Y H:i', strtotime((string) $v['valid_until']))) : 'Tanpa batas' ?>
+                                </td>
+                                <td>
+                                    <span class="badge bg-<?= (int) $v['is_active'] === 1 ? 'success-subtle text-success-emphasis' : 'secondary-subtle text-secondary-emphasis' ?>">
+                                        <?= (int) $v['is_active'] === 1 ? 'Aktif' : 'Nonaktif' ?>
+                                    </span>
+                                </td>
+                                <td class="d-flex gap-1">
+                                    <form action="<?= site_url('admin/orders/vouchers/' . $v['id'] . '/toggle') ?>" method="post" class="m-0">
+                                        <?= csrf_field() ?>
+                                        <button type="submit" class="btn btn-sm btn-outline-secondary py-0 px-2">
+                                            <?= (int) $v['is_active'] === 1 ? 'Nonaktifkan' : 'Aktifkan' ?>
+                                        </button>
+                                    </form>
+                                    <form action="<?= site_url('admin/orders/vouchers/' . $v['id'] . '/delete') ?>" method="post" class="m-0"
+                                          data-confirm="Hapus kode voucher <?= esc($v['code']) ?>?"
+                                          data-confirm-title="Hapus Voucher?"
+                                          data-confirm-btn="Ya, Hapus"
+                                          data-confirm-variant="danger">
+                                        <?= csrf_field() ?>
+                                        <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2">Hapus</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
 <!-- Daftar Pengajuan Pembayaran -->
 <div class="card">
     <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -170,6 +276,9 @@ $webhookUrl  = site_url('payment/webhook/midtrans');
                             <td class="small">
                                 <div><?= esc($ord['payment_method']) ?></div>
                                 <strong>Rp<?= number_format((int) $ord['amount'], 0, ',', '.') ?></strong>
+                                <?php if (! empty($ord['voucher_code'])): ?>
+                                    <div><span class="badge bg-success-subtle text-success-emphasis">Voucher: <?= esc($ord['voucher_code']) ?> (-Rp<?= number_format((int) ($ord['discount_amount'] ?? 0), 0, ',', '.') ?>)</span></div>
+                                <?php endif; ?>
                             </td>
                             <td class="small text-muted">
                                 <?php if (($ord['gateway'] ?? 'manual') === 'midtrans'): ?>

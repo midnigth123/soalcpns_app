@@ -5,6 +5,7 @@ namespace App\Controllers;
 use App\Models\CategoryModel;
 use App\Models\MaterialModel;
 use App\Models\MaterialProgressModel;
+use App\Services\AnalyticsService;
 use CodeIgniter\Exceptions\PageNotFoundException;
 use CodeIgniter\HTTP\DownloadResponse;
 use CodeIgniter\HTTP\RedirectResponse;
@@ -107,6 +108,8 @@ class MaterialController extends BaseController
                 'completed_at' => $now,
             ]);
         }
+
+        AnalyticsService::invalidateUserCache($userId);
 
         if ($this->request->isAJAX()) {
             return $this->response->setJSON([

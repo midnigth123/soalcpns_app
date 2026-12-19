@@ -22,10 +22,11 @@
 <div class="row g-3 mb-5">
     <?php foreach ($packages as $pkg): ?>
         <?php
-        $composition = json_decode((string) ($pkg['composition_rules'] ?? ''), true);
-        $active      = $inProgressByPackage[(int) $pkg['id']] ?? null;
+        $composition  = json_decode((string) ($pkg['composition_rules'] ?? ''), true);
+        $active       = $inProgressByPackage[(int) $pkg['id']] ?? null;
         $isPremiumPkg = (($pkg['access_level'] ?? 'free') === 'premium');
         $isLocked     = $isPremiumPkg && ! $hasPremium;
+        $sched        = $pkg['schedule'] ?? ['status' => 'open'];
         ?>
         <div class="col-md-6">
             <div class="card card-hover h-100 <?= $isLocked ? 'border-warning-subtle' : '' ?>">
@@ -42,6 +43,15 @@
                             <?php else: ?>
                                 <span class="badge rounded-pill bg-success-subtle text-success-emphasis px-3 py-2">
                                     GRATIS
+                                </span>
+                            <?php endif; ?>
+                            <?php if ($sched['status'] === 'upcoming'): ?>
+                                <span class="badge rounded-pill bg-info-subtle text-info-emphasis px-3 py-2">
+                                    <i class="bi bi-calendar-event me-1"></i> Dibuka <?= esc(date('d M H:i', strtotime((string) $sched['starts_at']))) ?> WIB
+                                </span>
+                            <?php elseif ($sched['status'] === 'ended'): ?>
+                                <span class="badge rounded-pill bg-secondary-subtle text-secondary-emphasis px-3 py-2">
+                                    Event Selesai
                                 </span>
                             <?php endif; ?>
                         </div>
@@ -73,6 +83,11 @@
                             <a href="<?= site_url('upgrade') ?>" class="btn btn-warning w-100 fw-bold">
                                 <i class="bi bi-lock-fill me-1"></i> Terkunci &mdash; Buka Akses Premium
                             </a>
+                        <?php elseif ($active === null && $sched['status'] !== 'open'): ?>
+                            <button type="button" class="btn btn-light border w-100 fw-semibold" disabled>
+                                <i class="bi bi-calendar-x me-1"></i>
+                                <?= $sched['status'] === 'upcoming' ? 'Dibuka ' . esc(date('d M Y H:i', strtotime((string) $sched['starts_at']))) . ' WIB' : 'Jadwal Event Berakhir' ?>
+                            </button>
                         <?php else: ?>
                             <form action="<?= site_url('exam/start/' . $pkg['id']) ?>" method="post" class="flex-grow-1"
                                   <?php if ($active === null): ?>

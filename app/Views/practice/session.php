@@ -3,26 +3,63 @@
 <?= $this->section('content') ?>
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
     <div>
-        <h4 class="fw-bold mb-1">Mode Latihan Interaktif</h4>
+        <h4 class="fw-bold mb-1">
+            <?php if (($reviewMode ?? null) === 'wrong'): ?>
+                Bank Kesalahan (Ulangi Soal Salah)
+            <?php elseif (($reviewMode ?? null) === 'bookmark'): ?>
+                Soal Tersimpan (Bookmark)
+            <?php else: ?>
+                Mode Latihan Interaktif
+            <?php endif; ?>
+        </h4>
         <small class="text-muted">
-            <?= $subCategory !== '' ? 'Topik: ' . esc($subCategory) : 'Semua Sub-Materi' ?>
+            <?php if (($reviewMode ?? null) === 'wrong'): ?>
+                Latih ulang soal yang sebelumnya belum tepat dari riwayat Try Out &amp; Latihan Anda
+            <?php elseif (($reviewMode ?? null) === 'bookmark'): ?>
+                Daftar soal sulit yang Anda tandai untuk dipelajari kembali
+            <?php else: ?>
+                <?= $subCategory !== '' ? 'Topik: ' . esc($subCategory) : 'Semua Sub-Materi' ?>
+            <?php endif; ?>
             &bull; <?= count($questions) ?> Soal
         </small>
     </div>
-    <a href="<?= site_url('latihan') ?>" class="btn btn-sm btn-light border">&larr; Pilih Topik Lain</a>
+    <a href="<?= site_url('latihan') ?>" class="btn btn-sm btn-light border">&larr; Kembali ke Latihan</a>
 </div>
 
 <?php if ($questions === []): ?>
-    <div class="card"><div class="card-body text-center text-muted py-5">Belum ada soal aktif untuk filter yang dipilih.</div></div>
+    <div class="card">
+        <div class="card-body text-center text-muted py-5">
+            <?php if (($reviewMode ?? null) === 'wrong'): ?>
+                <i class="bi bi-emoji-smile fs-1 d-block mb-2 text-success opacity-75"></i>
+                Belum ada soal salah pada histori latihan/try out Anda untuk diulang. Pertahankan!
+            <?php elseif (($reviewMode ?? null) === 'bookmark'): ?>
+                <i class="bi bi-bookmark fs-1 d-block mb-2 opacity-50"></i>
+                Belum ada soal yang disimpan ke Bookmark. Klik ikon Bookmark pada soal latihan atau pembahasan try out.
+            <?php else: ?>
+                Belum ada soal aktif untuk filter yang dipilih.
+            <?php endif; ?>
+        </div>
+    </div>
 <?php else: ?>
-    <div id="practiceContainer" data-check-url="<?= esc(site_url('latihan/check-answer')) ?>">
+    <div id="practiceContainer"
+         data-check-url="<?= esc(site_url('latihan/check-answer')) ?>"
+         data-bookmark-base="<?= esc(rtrim(site_url('soal/bookmark'), '/')) ?>">
         <?php foreach ($questions as $idx => $q): ?>
+            <?php $isBookmarked = ! empty($bookmarkedMap[(int) $q['id']]); ?>
             <div class="card mb-3 practice-card" data-question-id="<?= esc($q['id']) ?>">
-                <div class="card-header d-flex justify-content-between align-items-center">
+                <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
                     <span class="fw-bold">Soal <?= $idx + 1 ?> <span class="text-muted fw-normal">dari <?= count($questions) ?></span></span>
-                    <span class="badge rounded-pill bg-primary-subtle text-primary-emphasis px-3 py-2">
-                        <?= esc($q['category_code']) ?><?= ! empty($q['sub_category']) ? ' - ' . esc($q['sub_category']) : '' ?>
-                    </span>
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="badge rounded-pill bg-primary-subtle text-primary-emphasis px-3 py-2">
+                            <?= esc($q['category_code']) ?><?= ! empty($q['sub_category']) ? ' - ' . esc($q['sub_category']) : '' ?>
+                        </span>
+                        <button type="button"
+                                class="btn btn-sm <?= $isBookmarked ? 'btn-warning text-dark' : 'btn-outline-warning text-dark' ?> btn-bookmark-q"
+                                data-question-id="<?= esc($q['id']) ?>"
+                                title="Simpan ke Bookmark">
+                            <i class="bi bi-<?= $isBookmarked ? 'bookmark-fill' : 'bookmark' ?>"></i>
+                        </button>
+                    </div>
                 </div>
                 <div class="card-body p-4">
                     <p class="mb-3 lh-lg"><?= nl2br(esc($q['question_text'])) ?></p>
@@ -137,6 +174,37 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (window.CpnsUI) {
                     window.CpnsUI.alert({ title: 'Koneksi Terganggu', message: 'Terjadi gangguan koneksi. Silakan coba lagi.', variant: 'danger' });
                 }
+                btn.disabled = false;
+            }
+        });
+    });
+
+    const bookmarkBase = container.dataset.bookmarkBase;
+    document.querySelectorAll('.btn-bookmark-q').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            if (!bookmarkBase) return;
+            const qId = btn.dataset.questionId;
+            const csrf = getCsrf();
+            btn.disabled = true;
+            try {
+                const res = await fetch(`${bookmarkBase}/${qId}`, {
+                    method: 'POST',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        [csrf.header]: csrf.token,
+                    },
+                });
+                const data = await res.json();
+                updateCsrf(data.csrf_hash);
+                if (res.ok && data.status === 'ok') {
+                    const marked = Boolean(data.bookmarked);
+                    btn.className = `btn btn-sm ${marked ? 'btn-warning text-dark' : 'btn-outline-warning text-dark'} btn-bookmark-q`;
+                    btn.innerHTML = `<i class="bi bi-${marked ? 'bookmark-fill' : 'bookmark'}"></i>`;
+                } else if (window.CpnsUI) {
+                    window.CpnsUI.alert({ title: 'Bookmark', message: data.message || 'Gagal memperbarui bookmark.', variant: 'warning' });
+                }
+            } catch (e) {
+            } finally {
                 btn.disabled = false;
             }
         });

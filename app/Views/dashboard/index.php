@@ -6,21 +6,95 @@ $kpis          = $analytics['kpis'];
 $trendChart    = $analytics['trendChart'];
 $subTopics     = $analytics['subTopicStats'];
 $latestAttempt = $analytics['latestAttempt'];
+$latestRank    = $analytics['latestRank'] ?? null;
+$dailyProgress = $analytics['dailyProgress'] ?? ['today_questions' => 0, 'daily_target' => 15, 'target_pct' => 0, 'streak_days' => 0, 'active_today' => false];
+$reviewCounts  = $analytics['reviewCounts'] ?? ['wrong_count' => 0, 'bookmark_count' => 0];
+
+$tiuCatId = 0;
+foreach ($categories as $catRow) {
+    if (strtoupper((string) ($catRow['code'] ?? '')) === 'TIU') {
+        $tiuCatId = (int) $catRow['id'];
+        break;
+    }
+}
+
+$statusLabelMap = [
+    'in_progress' => ['text' => 'Sedang Berlangsung', 'class' => 'bg-warning-subtle text-warning-emphasis'],
+    'completed'   => ['text' => 'Selesai', 'class' => 'bg-success-subtle text-success-emphasis'],
+    'expired'     => ['text' => 'Waktu Habis', 'class' => 'bg-secondary-subtle text-secondary-emphasis'],
+];
 ?>
+
+<!-- Banner Sesi Ujian Sedang Berlangsung -->
+<?php if ($activeSession !== null): ?>
+<div class="alert alert-warning border-0 shadow-sm rounded-4 d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4 p-3 p-lg-4" data-no-autohide="1">
+    <div class="d-flex align-items-center gap-3">
+        <div class="rounded-3 bg-warning text-dark d-flex align-items-center justify-content-center flex-shrink-0" style="width: 44px; height: 44px;">
+            <i class="bi bi-stopwatch-fill fs-5"></i>
+        </div>
+        <div>
+            <div class="fw-bold text-dark">Sesi Ujian Sedang Berlangsung: <?= esc($activeSession['package_title']) ?></div>
+            <div class="small text-dark opacity-75">
+                Sisa waktu server:
+                <strong class="font-mono-timer" id="dashActiveCountdown" data-remaining="<?= (int) $activeSession['remaining_seconds'] ?>">--:--:--</strong>
+                &bull; Jawaban Anda tersimpan otomatis.
+            </div>
+        </div>
+    </div>
+    <a href="<?= site_url('exam/take/' . $activeSession['id']) ?>" class="btn btn-dark fw-semibold px-4">
+        <i class="bi bi-play-fill me-1"></i> Lanjutkan Simulasi
+    </a>
+</div>
+<?php endif; ?>
+
+<!-- Pengingat Transaksi Pending (Untuk Akun Free yang Pernah Checkout) -->
+<?php if (! $hasPremium && $pendingOrder !== null): ?>
+<div class="alert alert-info border-0 shadow-sm rounded-4 d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4 p-3 p-lg-4" data-no-autohide="1">
+    <div class="d-flex align-items-center gap-3">
+        <div class="rounded-3 bg-primary text-white d-flex align-items-center justify-content-center flex-shrink-0" style="width: 44px; height: 44px;">
+            <i class="bi bi-credit-card-2-front-fill fs-5"></i>
+        </div>
+        <div>
+            <div class="fw-bold text-dark">Pembayaran Premium Menunggu Penyelesaian (#<?= esc($pendingOrder['order_code']) ?>)</div>
+            <div class="small text-muted">
+                Nominal tagihan: <strong class="text-dark">Rp<?= number_format((int) $pendingOrder['amount'], 0, ',', '.') ?></strong>
+                <?php if (! empty($pendingOrder['voucher_code'])): ?>
+                    (Voucher <?= esc($pendingOrder['voucher_code']) ?> diterapkan)
+                <?php endif; ?>
+                &bull; Selesaikan pembayaran atau cek status untuk mengaktifkan akses Lifetime.
+            </div>
+        </div>
+    </div>
+    <a href="<?= site_url('upgrade') ?>" class="btn btn-primary fw-semibold px-4">
+        Selesaikan Pembayaran &rarr;
+    </a>
+</div>
+<?php endif; ?>
 
 <!-- Hero Welcome Card -->
 <div class="card hero-cpns mb-4 text-white">
     <div class="card-body p-4 p-lg-5 d-flex flex-wrap justify-content-between align-items-center gap-4">
         <div style="max-width: 640px;">
-            <span class="badge rounded-pill text-white border border-white border-opacity-25 px-3 py-2 mb-3" style="background: rgba(255, 255, 255, 0.16);">
-                <i class="bi bi-stars text-warning me-1"></i> Persiapan Seleksi Kompetensi Dasar (SKD)
-            </span>
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                <span class="badge rounded-pill text-white border border-white border-opacity-25 px-3 py-2" style="background: rgba(255, 255, 255, 0.16);">
+                    <i class="bi bi-stars text-warning me-1"></i> Persiapan SKD CPNS
+                </span>
+                <?php if ($hasPremium): ?>
+                    <span class="badge rounded-pill bg-warning text-dark px-3 py-2 fw-bold">
+                        <i class="bi bi-patch-check-fill me-1"></i> Akun Premium Lifetime
+                    </span>
+                <?php else: ?>
+                    <a href="<?= site_url('upgrade') ?>" class="badge rounded-pill bg-white text-dark text-decoration-none px-3 py-2 fw-semibold">
+                        <i class="bi bi-gem text-warning me-1"></i> Akun Gratis &bull; Upgrade Lifetime &rarr;
+                    </a>
+                <?php endif; ?>
+            </div>
             <h2 class="fw-bold mb-2">Selamat Datang, <?= esc($user['name'] ?? session()->get('user_name')) ?>!</h2>
             <p class="mb-4 text-white-50">
                 <?php if (! empty($user['target_instansi'])): ?>
                     Target Instansi: <strong class="text-white"><?= esc($user['target_instansi']) ?></strong> &bull;
                 <?php endif; ?>
-                Pantau progres belajar, analisis topik terlemah, dan tingkatkan skor CAT Anda menuju passing grade.
+                Pantau progres belajar, analisis topik terlemah, dan tingkatkan skor CAT Anda menuju ambang batas BKN.
             </p>
             <div class="d-flex gap-2 flex-wrap">
                 <a href="<?= site_url('tryout') ?>" class="btn btn-warning fw-bold px-4 py-2">
@@ -32,13 +106,13 @@ $latestAttempt = $analytics['latestAttempt'];
             </div>
         </div>
 
-        <div class="d-flex gap-3 flex-wrap w-100 w-lg-auto">
-            <div class="hero-stat-glass text-center flex-fill" style="min-width: 120px;">
+        <div class="d-flex gap-3 flex-wrap hero-stat-group">
+            <div class="hero-stat-glass text-center flex-fill p-3 rounded-4" style="min-width: 130px;">
                 <div class="small text-white-50">Skor Tertinggi</div>
                 <div class="fs-2 fw-bold font-mono-timer text-warning"><?= esc($kpis['highest_total']) ?></div>
-                <div style="font-size: 0.72rem;" class="text-white-50">Dari <?= esc($kpis['total_attempts']) ?>x Try Out</div>
+                <div style="font-size: 0.72rem;" class="text-white-50">Dari <?= esc($kpis['total_attempts']) ?>x Try Out SKD</div>
             </div>
-            <div class="hero-stat-glass text-center flex-fill" style="min-width: 120px;">
+            <div class="hero-stat-glass text-center flex-fill p-3 rounded-4" style="min-width: 130px;">
                 <div class="small text-white-50">Lulus PG</div>
                 <div class="fs-2 fw-bold font-mono-timer"><?= esc($kpis['pass_rate']) ?>%</div>
                 <div style="font-size: 0.72rem;" class="text-white-50"><?= esc($kpis['passed_count']) ?>x Memenuhi PG</div>
@@ -56,7 +130,7 @@ $latestAttempt = $analytics['latestAttempt'];
                     <i class="bi bi-check2-circle"></i>
                 </div>
                 <div>
-                    <div class="text-muted small fw-medium">Try Out Selesai</div>
+                    <div class="text-muted small fw-medium">Try Out SKD Selesai</div>
                     <div class="fs-4 fw-bold lh-sm my-1"><?= esc($kpis['total_attempts']) ?>x</div>
                     <div class="small text-success fw-medium"><?= esc($kpis['passed_count']) ?>x Lulus PG (<?= esc($kpis['pass_rate']) ?>%)</div>
                 </div>
@@ -70,9 +144,15 @@ $latestAttempt = $analytics['latestAttempt'];
                     <i class="bi bi-graph-up-arrow"></i>
                 </div>
                 <div>
-                    <div class="text-muted small fw-medium">Rata-rata Skor</div>
+                    <div class="text-muted small fw-medium">Rata-rata Skor SKD</div>
                     <div class="fs-4 fw-bold lh-sm my-1"><?= esc($kpis['avg_total']) ?></div>
-                    <div class="small text-muted">Tertinggi: <strong class="text-dark"><?= esc($kpis['highest_total']) ?></strong></div>
+                    <?php if ($latestRank !== null && $latestRank['my_rank'] !== null): ?>
+                        <a href="<?= site_url('ranking?package_id=' . $latestRank['package_id']) ?>" class="small text-decoration-none fw-semibold">
+                            Peringkat #<?= esc($latestRank['my_rank']) ?> / <?= esc($latestRank['total_participants']) ?> &rarr;
+                        </a>
+                    <?php else: ?>
+                        <div class="small text-muted">Tertinggi: <strong class="text-dark"><?= esc($kpis['highest_total']) ?></strong></div>
+                    <?php endif; ?>
                 </div>
             </div>
         </div>
@@ -95,26 +175,31 @@ $latestAttempt = $analytics['latestAttempt'];
         <div class="card card-hover h-100">
             <div class="card-body p-3 p-lg-4 d-flex align-items-center gap-3">
                 <div class="stat-icon-box" style="background: rgba(245,158,11,0.14); color: #d97706;">
-                    <i class="bi bi-lightning-fill"></i>
+                    <i class="bi bi-fire"></i>
                 </div>
-                <div>
-                    <div class="text-muted small fw-medium">Latihan Terjawab</div>
-                    <div class="fs-4 fw-bold lh-sm my-1"><?= esc($kpis['practice_count']) ?></div>
-                    <a href="<?= site_url('latihan') ?>" class="small text-decoration-none fw-semibold">Asah topik &rarr;</a>
+                <div class="w-100">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <span class="text-muted small fw-medium">Target Harian</span>
+                        <span class="badge bg-warning-subtle text-warning-emphasis rounded-pill"><?= esc($dailyProgress['streak_days']) ?> hr streak</span>
+                    </div>
+                    <div class="fs-5 fw-bold lh-sm my-1"><?= esc($dailyProgress['today_questions']) ?> / <?= esc($dailyProgress['daily_target']) ?> <span class="fs-6 fw-normal text-muted">soal</span></div>
+                    <div class="progress rounded-pill" style="height: 5px;">
+                        <div class="progress-bar bg-warning rounded-pill" style="width: <?= (int) $dailyProgress['target_pct'] ?>%"></div>
+                    </div>
                 </div>
             </div>
         </div>
     </div>
 </div>
 
-<!-- Grafik Tren Skor + Passing Grade & Progres Materi -->
+<!-- Grafik Tren Skor + Passing Grade BKN & Progres Materi -->
 <div class="row g-3 mb-4">
     <div class="col-lg-8">
         <div class="card h-100">
-            <div class="card-header d-flex justify-content-between align-items-center">
+            <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
                 <div>
                     <h6 class="fw-bold mb-0">Grafik Perkembangan Skor SKD</h6>
-                    <small class="text-muted">Perbandingan TWK, TIU, dan TKP dari riwayat try out selesai</small>
+                    <small class="text-muted">Perbandingan TWK, TIU, dan TKP dari riwayat Try Out SKD lengkap selesai</small>
                 </div>
                 <a href="<?= site_url('ranking') ?>" class="btn btn-sm btn-outline-primary">Ranking &amp; Statistik</a>
             </div>
@@ -122,11 +207,15 @@ $latestAttempt = $analytics['latestAttempt'];
                 <?php if ($trendChart['labels'] === []): ?>
                     <div class="text-center py-5 text-muted">
                         <i class="bi bi-bar-chart fs-1 d-block mb-2 opacity-50"></i>
-                        Belum ada data grafik. Selesaikan minimal 1 paket Try Out untuk melihat tren skor Anda.
+                        Belum ada data grafik. Selesaikan minimal 1 paket Try Out SKD untuk melihat tren skor Anda.
                     </div>
                 <?php else: ?>
                     <div style="position: relative; height: 260px;">
                         <canvas id="scoreTrendChart"></canvas>
+                        <div id="scoreTrendFallback" class="d-none text-center py-5 text-muted small">
+                            <i class="bi bi-wifi-off fs-3 d-block mb-2"></i>
+                            Grafik tidak dapat dimuat saat ini. Periksa koneksi internet untuk memuat pustaka grafik.
+                        </div>
                     </div>
                 <?php endif; ?>
             </div>
@@ -136,7 +225,7 @@ $latestAttempt = $analytics['latestAttempt'];
     <div class="col-lg-4">
         <div class="card h-100">
             <div class="card-header">
-                <h6 class="fw-bold mb-0">Target Passing Grade &amp; Materi</h6>
+                <h6 class="fw-bold mb-0">Ambang Batas BKN &amp; Materi</h6>
             </div>
             <div class="card-body p-4 d-flex flex-column justify-content-between">
                 <div>
@@ -156,11 +245,19 @@ $latestAttempt = $analytics['latestAttempt'];
                         $maxScale = $maxTargets[$code] ?? 200;
                         $pct      = min(100, (int) round(($avgVal / max(1, $maxScale)) * 100));
                         $isMet    = $avgVal >= $pg && $kpis['total_attempts'] > 0;
+                        $delta    = round($avgVal - $pg, 1);
                         ?>
                         <div class="mb-3">
-                            <div class="d-flex justify-content-between small mb-1">
+                            <div class="d-flex justify-content-between small mb-1 align-items-center">
                                 <span class="fw-semibold"><?= esc($code) ?> <span class="text-muted">(PG: <?= esc($pg) ?>)</span></span>
-                                <span class="fw-bold <?= $isMet ? 'text-success' : 'text-dark' ?>">Rata-rata: <?= esc($avgVal) ?></span>
+                                <span class="fw-bold <?= $isMet ? 'text-success' : 'text-dark' ?>">
+                                    <?= esc($avgVal) ?>
+                                    <?php if ($kpis['total_attempts'] > 0): ?>
+                                        <span class="badge ms-1 <?= $delta >= 0 ? 'bg-success-subtle text-success-emphasis' : 'bg-danger-subtle text-danger-emphasis' ?>">
+                                            <?= $delta >= 0 ? '+' . $delta : $delta ?>
+                                        </span>
+                                    <?php endif; ?>
+                                </span>
                             </div>
                             <div class="progress rounded-pill" style="height: 8px;">
                                 <div class="progress-bar rounded-pill bg-<?= $isMet ? 'success' : 'primary' ?>" style="width: <?= $pct ?>%"></div>
@@ -187,34 +284,43 @@ $latestAttempt = $analytics['latestAttempt'];
     </div>
 </div>
 
-<!-- Analisis Sub-Materi + Paket Try Out Siap Dikerjakan -->
+<!-- Fokus Belajar (Sub-Materi Terlemah + Bank Kesalahan) & Paket Try Out Tersedia -->
 <div class="row g-3 mb-4">
     <div class="col-lg-6">
-        <div class="card h-100">
-            <div class="card-header d-flex justify-content-between align-items-center">
+        <div class="card h-100 d-flex flex-column">
+            <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
                 <div>
-                    <h6 class="fw-bold mb-0">Analisis Kekuatan &amp; Kelemahan Sub-Materi</h6>
-                    <small class="text-muted">Urutan topik dari akurasi terendah ke tertinggi</small>
+                    <h6 class="fw-bold mb-0">Fokus Belajar &amp; Kelemahan Sub-Materi</h6>
+                    <small class="text-muted">Latih langsung topik dengan akurasi terendah</small>
                 </div>
-                <a href="<?= site_url('latihan') ?>" class="btn btn-sm btn-outline-primary">Latihan Topik</a>
+                <a href="<?= site_url('latihan') ?>" class="btn btn-sm btn-outline-primary">Semua Latihan</a>
             </div>
-            <div class="card-body p-4">
+            <div class="card-body p-4 flex-grow-1">
                 <?php if ($subTopics === []): ?>
                     <p class="text-muted text-center py-4 mb-0">Kerjakan Try Out atau Latihan Soal untuk melihat analisis topik terlemah Anda.</p>
                 <?php else: ?>
-                    <?php foreach (array_slice($subTopics, 0, 6) as $st): ?>
+                    <?php foreach (array_slice($subTopics, 0, 5) as $st): ?>
                         <?php
                         $pct      = (int) $st['accuracy_pct'];
                         $barColor = $pct >= 75 ? 'success' : ($pct >= 50 ? 'warning' : 'danger');
+                        $canTrain = $hasPremium || ((int) ($st['category_id'] ?? 0) === $tiuCatId);
+                        $trainUrl = $canTrain
+                            ? site_url('latihan/sesi?category_id=' . (int) $st['category_id'] . '&sub_category=' . urlencode((string) $st['sub_category']) . '&limit=10')
+                            : site_url('upgrade');
                         ?>
                         <div class="mb-3">
-                            <div class="d-flex justify-content-between small mb-1">
-                                <span>
+                            <div class="d-flex justify-content-between align-items-center small mb-1 gap-2">
+                                <span class="text-truncate">
                                     <span class="badge bg-light text-dark border me-1"><?= esc($st['category_code']) ?></span>
                                     <strong><?= esc($st['sub_category']) ?></strong>
-                                    <span class="text-muted">(<?= esc($st['attempts_count']) ?> soal)</span>
+                                    <span class="text-muted">(<?= esc($st['attempts_count']) ?>)</span>
                                 </span>
-                                <span class="fw-bold text-<?= $barColor ?>"><?= $pct ?>%</span>
+                                <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                                    <span class="fw-bold text-<?= $barColor ?>"><?= $pct ?>%</span>
+                                    <a href="<?= esc($trainUrl) ?>" class="btn btn-xs btn-outline-<?= $canTrain ? 'primary' : 'warning' ?> py-0 px-2" style="font-size: 0.72rem;">
+                                        <?= $canTrain ? 'Latih' : '<i class="bi bi-lock-fill"></i> Buka' ?>
+                                    </a>
+                                </div>
                             </div>
                             <div class="progress rounded-pill" style="height: 7px;">
                                 <div class="progress-bar rounded-pill bg-<?= $barColor ?>" style="width: <?= $pct ?>%"></div>
@@ -223,48 +329,93 @@ $latestAttempt = $analytics['latestAttempt'];
                     <?php endforeach; ?>
                 <?php endif; ?>
             </div>
+            <div class="card-footer bg-light border-top d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 px-4">
+                <a href="<?= site_url('latihan/review?mode=wrong') ?>" class="btn btn-sm btn-outline-danger flex-fill">
+                    <i class="bi bi-arrow-repeat me-1"></i> Ulangi Soal Salah (<?= esc($reviewCounts['wrong_count']) ?>)
+                </a>
+                <a href="<?= site_url('latihan/review?mode=bookmark') ?>" class="btn btn-sm btn-outline-warning text-dark flex-fill">
+                    <i class="bi bi-bookmark-star-fill me-1"></i> Soal Tersimpan (<?= esc($reviewCounts['bookmark_count']) ?>)
+                </a>
+            </div>
         </div>
     </div>
 
     <div class="col-lg-6">
-        <div class="card h-100">
+        <div class="card h-100 d-flex flex-column">
             <div class="card-header d-flex justify-content-between align-items-center">
                 <h6 class="fw-bold mb-0">Paket Try Out Tersedia</h6>
                 <a href="<?= site_url('tryout') ?>" class="btn btn-sm btn-outline-primary">Semua Paket</a>
             </div>
-            <div class="list-group list-group-flush">
-                <?php foreach (array_slice($activePackages, 0, 4) as $pkg): ?>
-                    <?php
-                    $isPremPkg = (($pkg['access_level'] ?? 'free') === 'premium');
-                    $isLocked  = $isPremPkg && ! $hasPremium;
-                    ?>
-                    <div class="list-group-item d-flex justify-content-between align-items-center py-3 px-4 border-light">
-                        <div class="me-3">
-                            <div class="fw-semibold text-dark">
-                                <?= esc($pkg['title']) ?>
-                                <?php if ($isPremPkg): ?>
-                                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1">
-                                        <i class="bi bi-<?= $isLocked ? 'lock-fill' : 'gem' ?> me-1"></i>Premium
-                                    </span>
+            <div class="list-group list-group-flush flex-grow-1">
+                <?php if ($activePackages === []): ?>
+                    <div class="text-center text-muted py-5 px-4">
+                        <i class="bi bi-collection fs-2 d-block mb-2 opacity-50"></i>
+                        Belum ada paket Try Out aktif saat ini.
+                    </div>
+                <?php else: ?>
+                    <?php foreach (array_slice($activePackages, 0, 4) as $pkg): ?>
+                        <?php
+                        $isPremPkg = (($pkg['access_level'] ?? 'free') === 'premium');
+                        $isLocked  = $isPremPkg && ! $hasPremium;
+                        $inProg    = $inProgressByPackage[(int) $pkg['id']] ?? null;
+                        $sched     = $pkg['schedule'] ?? ['status' => 'open'];
+                        ?>
+                        <div class="list-group-item d-flex justify-content-between align-items-center py-3 px-4 border-light gap-2">
+                            <div class="me-2 min-width-0">
+                                <div class="fw-semibold text-dark d-flex flex-wrap align-items-center gap-1">
+                                    <span><?= esc($pkg['title']) ?></span>
+                                    <?php if ($isPremPkg): ?>
+                                        <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
+                                            <i class="bi bi-<?= $isLocked ? 'lock-fill' : 'gem' ?> me-1"></i>Premium
+                                        </span>
+                                    <?php else: ?>
+                                        <span class="badge bg-success-subtle text-success-emphasis">Gratis</span>
+                                    <?php endif; ?>
+                                    <?php if ($sched['status'] === 'upcoming'): ?>
+                                        <span class="badge bg-info-subtle text-info-emphasis">
+                                            <i class="bi bi-calendar-event me-1"></i><?= esc(date('d M H:i', strtotime((string) $sched['starts_at']))) ?> WIB
+                                        </span>
+                                    <?php elseif ($sched['status'] === 'ended'): ?>
+                                        <span class="badge bg-secondary-subtle text-secondary-emphasis">Event Selesai</span>
+                                    <?php endif; ?>
+                                </div>
+                                <small class="text-muted">
+                                    <i class="bi bi-clock me-1"></i><?= esc($pkg['duration_minutes']) ?> menit &bull; <?= esc($pkg['total_questions']) ?> soal
+                                </small>
+                            </div>
+                            <div class="flex-shrink-0">
+                                <?php if ($isLocked): ?>
+                                    <a href="<?= site_url('upgrade') ?>" class="btn btn-sm btn-warning px-3 fw-semibold">Buka</a>
+                                <?php elseif ($inProg !== null): ?>
+                                    <a href="<?= site_url('exam/take/' . $inProg['id']) ?>" class="btn btn-sm btn-warning px-3 fw-semibold">Lanjutkan</a>
+                                <?php elseif ($sched['status'] !== 'open'): ?>
+                                    <button type="button" class="btn btn-sm btn-light border px-3" disabled>
+                                        <?= $sched['status'] === 'upcoming' ? 'Terjadwal' : 'Ditutup' ?>
+                                    </button>
                                 <?php else: ?>
-                                    <span class="badge bg-success-subtle text-success-emphasis ms-1">Gratis</span>
+                                    <form action="<?= site_url('exam/start/' . $pkg['id']) ?>" method="post" class="m-0"
+                                          data-confirm="Timer simulasi <?= esc($pkg['duration_minutes']) ?> menit akan langsung berjalan setelah dimulai. Lanjutkan?"
+                                          data-confirm-title="Mulai <?= esc($pkg['title']) ?>?"
+                                          data-confirm-btn="Ya, Mulai"
+                                          data-confirm-icon="bi-stopwatch-fill">
+                                        <?= csrf_field() ?>
+                                        <button type="submit" class="btn btn-sm btn-primary px-3">Mulai</button>
+                                    </form>
                                 <?php endif; ?>
                             </div>
-                            <small class="text-muted">
-                                <i class="bi bi-clock me-1"></i><?= esc($pkg['duration_minutes']) ?> menit &bull; <?= esc($pkg['total_questions']) ?> soal
-                            </small>
                         </div>
-                        <?php if ($isLocked): ?>
-                            <a href="<?= site_url('upgrade') ?>" class="btn btn-sm btn-warning px-3 fw-semibold">Buka</a>
-                        <?php else: ?>
-                            <form action="<?= site_url('exam/start/' . $pkg['id']) ?>" method="post" class="m-0">
-                                <?= csrf_field() ?>
-                                <button type="submit" class="btn btn-sm btn-primary px-3">Mulai</button>
-                            </form>
-                        <?php endif; ?>
-                    </div>
-                <?php endforeach; ?>
+                    <?php endforeach; ?>
+                <?php endif; ?>
             </div>
+            <?php if (! $hasPremium): ?>
+                <div class="card-footer border-top d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 px-4" style="background: #f0fdfa;">
+                    <small class="text-dark">
+                        <i class="bi bi-gem text-warning me-1"></i>
+                        Buka <strong><?= esc($premiumCount) ?>+ Paket Premium</strong> sekali bayar <strong>Rp<?= number_format($upgradePrice, 0, ',', '.') ?></strong> (Lifetime)
+                    </small>
+                    <a href="<?= site_url('upgrade') ?>" class="btn btn-sm btn-warning fw-bold">Upgrade Sekarang</a>
+                </div>
+            <?php endif; ?>
         </div>
     </div>
 </div>
@@ -287,7 +438,7 @@ $latestAttempt = $analytics['latestAttempt'];
 <!-- Riwayat Terbaru -->
 <div class="card">
     <div class="card-header d-flex justify-content-between align-items-center">
-        <h6 class="fw-bold mb-0">Riwayat Try Out Terbaru</h6>
+        <h6 class="fw-bold mb-0">Riwayat Try Out SKD Terbaru</h6>
         <a href="<?= site_url('tryout') ?>" class="btn btn-sm btn-outline-primary">Lihat Semua</a>
     </div>
     <div class="table-responsive">
@@ -306,14 +457,15 @@ $latestAttempt = $analytics['latestAttempt'];
             </thead>
             <tbody>
                 <?php if ($recentAttempts === []): ?>
-                    <tr><td colspan="8" class="text-center text-muted py-4">Belum ada riwayat simulasi try out.</td></tr>
+                    <tr><td colspan="8" class="text-center text-muted py-4">Belum ada riwayat simulasi Try Out SKD.</td></tr>
                 <?php else: ?>
                     <?php foreach ($recentAttempts as $attempt): ?>
+                        <?php $stMeta = $statusLabelMap[$attempt['status']] ?? ['text' => $attempt['status'], 'class' => 'bg-secondary-subtle text-secondary-emphasis']; ?>
                         <tr>
                             <td class="fw-semibold"><?= esc($attempt['package_title']) ?></td>
                             <td>
-                                <span class="badge rounded-pill bg-<?= $attempt['status'] === 'in_progress' ? 'warning-subtle text-warning-emphasis' : 'secondary-subtle text-secondary-emphasis' ?>">
-                                    <?= esc($attempt['status']) ?>
+                                <span class="badge rounded-pill <?= esc($stMeta['class']) ?>">
+                                    <?= esc($stMeta['text']) ?>
                                 </span>
                             </td>
                             <td><?= esc($attempt['twk_score']) ?></td>
@@ -348,12 +500,48 @@ $latestAttempt = $analytics['latestAttempt'];
 <?= $this->section('scripts') ?>
 <?php if ($trendChart['labels'] !== []): ?>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<?php endif; ?>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
+    const countdownEl = document.getElementById('dashActiveCountdown');
+    if (countdownEl) {
+        let secs = Math.max(0, parseInt(countdownEl.dataset.remaining || '0', 10));
+        const renderTimer = () => {
+            const h = String(Math.floor(secs / 3600)).padStart(2, '0');
+            const m = String(Math.floor((secs % 3600) / 60)).padStart(2, '0');
+            const s = String(secs % 60).padStart(2, '0');
+            countdownEl.textContent = `${h}:${m}:${s}`;
+        };
+        renderTimer();
+        if (window._cpnsDashCountdownTimer) {
+            clearInterval(window._cpnsDashCountdownTimer);
+        }
+        window._cpnsDashCountdownTimer = setInterval(() => {
+            if (!countdownEl.isConnected) {
+                clearInterval(window._cpnsDashCountdownTimer);
+                return;
+            }
+            if (secs > 0) {
+                secs--;
+                renderTimer();
+            }
+        }, 1000);
+    }
+
     const ctx = document.getElementById('scoreTrendChart');
     if (!ctx) return;
 
-    new Chart(ctx, {
+    if (typeof Chart === 'undefined') {
+        ctx.classList.add('d-none');
+        document.getElementById('scoreTrendFallback')?.classList.remove('d-none');
+        return;
+    }
+
+    if (window._cpnsTrendChart && typeof window._cpnsTrendChart.destroy === 'function') {
+        window._cpnsTrendChart.destroy();
+    }
+
+    window._cpnsTrendChart = new Chart(ctx, {
         type: 'bar',
         data: {
             labels: <?= json_encode($trendChart['labels'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
@@ -401,5 +589,4 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 });
 </script>
-<?php endif; ?>
 <?= $this->endSection() ?>

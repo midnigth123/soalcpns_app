@@ -6,10 +6,13 @@ use App\Models\CategoryModel;
 use App\Models\ExamAttemptModel;
 use App\Models\MaterialModel;
 use App\Models\MaterialProgressModel;
+use App\Models\PaymentOrderModel;
 use App\Models\QuestionModel;
 use App\Models\TryoutPackageModel;
 use App\Models\UserModel;
 use App\Services\AnalyticsService;
+use App\Services\ExamScoringService;
+use App\Services\PaymentSettingsService;
 
 class DashboardController extends BaseController
 {
@@ -26,36 +29,65 @@ class DashboardController extends BaseController
         $questionModel = new QuestionModel();
         $userModel     = new UserModel();
         $analyticsSvc  = new AnalyticsService();
+        $examSvc       = new ExamScoringService();
 
-        $user           = $userModel->find($userId);
-        $hasPremium     = $userModel->hasPremiumAccess($userId);
-        $categories     = $categoryModel->getAllOrdered();
-        $materials      = $materialModel->getPublishedWithCategory();
-        $completedMap   = $progressModel->getCompletedMapForUser($userId);
-        $recentAttempts = $attemptModel->getHistoryByUser($userId);
-        $activePackages = $packageModel->getActivePackages('tryout_akbar');
-        $analytics      = $analyticsSvc->getUserDashboardAnalytics($userId);
+        $user       = $userModel->findPublicProfileById($userId);
+        $hasPremium = $userModel->isUserPremium($user);
+        $categories = $categoryModel->getAllOrdered();
 
-        // Hitung progres materi per kategori
+        // Tutup otomatis sesi in_progress yang sudah lewat waktu server sebelum merangkum dashboard
+        $activeSessions       = [];
+        $inProgressByPackage  = [];
+        foreach ($attemptModel->getActiveInProgressByUser($userId) as $att) {
+            $remaining = $examSvc->getRemainingSeconds($att);
+            if ($remaining <= 0) {
+                $examSvc->finalizeAttempt((int) $att['id'], 'expired');
+                continue;
+            }
+            $att['remaining_seconds'] = $remaining;
+            $activeSessions[]         = $att;
+            if (! isset($inProgressByPackage[(int) $att['tryout_package_id']])) {
+                $inProgressByPackage[(int) $att['tryout_package_id']] = $att;
+            }
+        }
+
+        // Hitung progres materi terbit secara ringan tanpa memuat kolom HTML content
+        $publishedByCat = $materialModel->getPublishedCountsByCategory();
+        $completedByCat = $progressModel->getPublishedCompletedCountsByCategory($userId);
+
+        $totalMaterials     = 0;
+        $completedCount     = 0;
         $materialStatsByCat = [];
         foreach ($categories as $cat) {
-            $materialStatsByCat[(int) $cat['id']] = [
+            $cId   = (int) $cat['id'];
+            $tot   = $publishedByCat[$cId] ?? 0;
+            $done  = min($tot, $completedByCat[$cId] ?? 0);
+            $totalMaterials += $tot;
+            $completedCount += $done;
+            $materialStatsByCat[] = [
                 'code'      => $cat['code'],
                 'name'      => $cat['name'],
                 'slug'      => $cat['slug'],
-                'total'     => 0,
-                'completed' => 0,
+                'total'     => $tot,
+                'completed' => $done,
             ];
         }
-        foreach ($materials as $mat) {
-            $cId = (int) $mat['category_id'];
-            if (isset($materialStatsByCat[$cId])) {
-                $materialStatsByCat[$cId]['total']++;
-                if (isset($completedMap[(int) $mat['id']])) {
-                    $materialStatsByCat[$cId]['completed']++;
-                }
+
+        $recentAttempts = $attemptModel->getHistoryByUser($userId, 5, 'tryout_akbar', true);
+        $rawPackages    = $packageModel->getActivePackages('tryout_akbar');
+        $activePackages = [];
+        $premiumCount   = 0;
+        foreach ($rawPackages as $pkg) {
+            if (($pkg['access_level'] ?? 'free') === 'premium') {
+                $premiumCount++;
             }
+            $pkg['schedule']  = $packageModel->getScheduleState($pkg);
+            $activePackages[] = $pkg;
         }
+
+        $analytics    = $analyticsSvc->getUserDashboardAnalytics($userId);
+        $pendingOrder = ! $hasPremium ? (new PaymentOrderModel())->getLatestPendingByUser($userId) : null;
+        $payPrice     = ! $hasPremium ? (int) ((new PaymentSettingsService())->getSettings()['price'] ?? 49000) : 0;
 
         $adminStats = null;
         if ($role === 'admin') {
@@ -69,17 +101,23 @@ class DashboardController extends BaseController
         }
 
         return view('dashboard/index', [
-            'title'              => 'Dashboard - Simulasi CAT CPNS',
-            'user'               => $user,
-            'hasPremium'         => $hasPremium,
-            'categories'         => $categories,
-            'totalMaterials'     => count($materials),
-            'completedCount'     => count($completedMap),
-            'materialStatsByCat' => array_values($materialStatsByCat),
-            'activePackages'     => $activePackages,
-            'recentAttempts'     => array_slice($recentAttempts, 0, 5),
-            'analytics'          => $analytics,
-            'adminStats'         => $adminStats,
+            'title'               => 'Dashboard - Simulasi CAT CPNS',
+            'user'                => $user,
+            'hasPremium'          => $hasPremium,
+            'categories'          => $categories,
+            'totalMaterials'      => $totalMaterials,
+            'completedCount'      => $completedCount,
+            'materialStatsByCat'  => $materialStatsByCat,
+            'activePackages'      => $activePackages,
+            'inProgressByPackage' => $inProgressByPackage,
+            'activeSession'       => $activeSessions[0] ?? null,
+            'recentAttempts'      => $recentAttempts,
+            'analytics'           => $analytics,
+            'pendingOrder'        => $pendingOrder,
+            'premiumCount'        => $premiumCount,
+            'upgradePrice'        => $payPrice,
+            'adminStats'          => $adminStats,
         ]);
     }
 }
+

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use CodeIgniter\Database\BaseConnection;
+use CodeIgniter\I18n\Time;
 use Config\Database;
 
 class AnalyticsService
@@ -14,15 +15,31 @@ class AnalyticsService
         $this->db = Database::connect();
     }
 
+    public static function invalidateUserCache(int $userId): void
+    {
+        if ($userId > 0) {
+            cache()->delete('dash_analytics_v2_' . $userId);
+        }
+    }
+
     /**
      * Kumpulan statistik lengkap untuk dashboard & halaman statistik SKD peserta.
      */
     public function getUserDashboardAnalytics(int $userId): array
     {
-        $kpiRow = $this->db->table('exam_attempts')
-            ->select('COUNT(*) AS total_attempts, COALESCE(SUM(is_passed), 0) AS passed_count, COALESCE(AVG(total_score), 0) AS avg_total, COALESCE(AVG(twk_score), 0) AS avg_twk, COALESCE(AVG(tiu_score), 0) AS avg_tiu, COALESCE(AVG(tkp_score), 0) AS avg_tkp, COALESCE(MAX(total_score), 0) AS highest_total')
-            ->where('user_id', $userId)
-            ->whereIn('status', ['completed', 'expired'])
+        $cacheKey = 'dash_analytics_v2_' . $userId;
+        $cached   = cache($cacheKey);
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        // Hitung KPI & tren khusus paket Try Out SKD lengkap agar latihan per kategori tidak menarik turun rata-rata SKD
+        $kpiRow = $this->db->table('exam_attempts ea')
+            ->select('COUNT(*) AS total_attempts, COALESCE(SUM(ea.is_passed), 0) AS passed_count, COALESCE(AVG(ea.total_score), 0) AS avg_total, COALESCE(AVG(ea.twk_score), 0) AS avg_twk, COALESCE(AVG(ea.tiu_score), 0) AS avg_tiu, COALESCE(AVG(ea.tkp_score), 0) AS avg_tkp, COALESCE(MAX(ea.total_score), 0) AS highest_total')
+            ->join('tryout_packages tp', 'tp.id = ea.tryout_package_id')
+            ->where('ea.user_id', $userId)
+            ->where('tp.package_type', 'tryout_akbar')
+            ->whereIn('ea.status', ['completed', 'expired'])
             ->get()
             ->getRowArray();
 
@@ -30,17 +47,18 @@ class AnalyticsService
         $passedCount   = (int) ($kpiRow['passed_count'] ?? 0);
 
         $recentFinished = $this->db->table('exam_attempts ea')
-            ->select('ea.id, ea.twk_score, ea.tiu_score, ea.tkp_score, ea.total_score, ea.is_passed, ea.submitted_at, tp.title AS package_title')
+            ->select('ea.id, ea.tryout_package_id, ea.twk_score, ea.tiu_score, ea.tkp_score, ea.total_score, ea.is_passed, ea.submitted_at, tp.title AS package_title')
             ->join('tryout_packages tp', 'tp.id = ea.tryout_package_id')
             ->where('ea.user_id', $userId)
+            ->where('tp.package_type', 'tryout_akbar')
             ->whereIn('ea.status', ['completed', 'expired'])
             ->orderBy('ea.submitted_at', 'DESC')
             ->limit(12)
             ->get()
             ->getResultArray();
 
-        $latestAttempt    = $recentFinished[0] ?? null;
-        $orderedForChart  = array_reverse($recentFinished);
+        $latestAttempt   = $recentFinished[0] ?? null;
+        $orderedForChart = array_reverse($recentFinished);
 
         $trendLabels = [];
         $trendTwk    = [];
@@ -65,7 +83,20 @@ class AnalyticsService
             ->where('user_id', $userId)
             ->countAllResults();
 
-        return [
+        $latestRank = null;
+        if ($latestAttempt !== null) {
+            $latestRank = $this->getPackageRankSummary((int) $latestAttempt['tryout_package_id'], $userId);
+            $latestRank['package_id']    = (int) $latestAttempt['tryout_package_id'];
+            $latestRank['package_title'] = (string) $latestAttempt['package_title'];
+        }
+
+        $dailyProgress = $this->getDailyLearningStats($userId);
+        $wrongCount    = $this->getWrongQuestionCount($userId);
+        $bookmarkCount = $this->db->tableExists('question_bookmarks')
+            ? $this->db->table('question_bookmarks')->where('user_id', $userId)->countAllResults()
+            : 0;
+
+        $payload = [
             'kpis' => [
                 'total_attempts' => $totalFinished,
                 'passed_count'   => $passedCount,
@@ -78,6 +109,12 @@ class AnalyticsService
                 'practice_count' => $practiceCount,
             ],
             'latestAttempt' => $latestAttempt,
+            'latestRank'    => $latestRank,
+            'dailyProgress' => $dailyProgress,
+            'reviewCounts'  => [
+                'wrong_count'    => $wrongCount,
+                'bookmark_count' => $bookmarkCount,
+            ],
             'trendChart'    => [
                 'labels' => $trendLabels,
                 'twk'    => $trendTwk,
@@ -87,6 +124,151 @@ class AnalyticsService
             ],
             'subTopicStats' => $subTopicStats,
         ];
+
+        cache()->save($cacheKey, $payload, 60);
+
+        return $payload;
+    }
+
+    /**
+     * Hitung progres target soal harian (default 15 soal/hari) dan streak hari beruntun.
+     *
+     * @return array{today_questions: int, daily_target: int, target_pct: int, streak_days: int, active_today: bool}
+     */
+    public function getDailyLearningStats(int $userId, int $dailyTarget = 15): array
+    {
+        $nowJakarta = Time::now('Asia/Jakarta');
+        $todayStr   = $nowJakarta->toDateString();
+        $sinceStr   = $nowJakarta->subDays(60)->toDateString() . ' 00:00:00';
+
+        $practiceRows = $this->db->table('practice_logs')
+            ->select('DATE(created_at) AS active_date, COUNT(*) AS total')
+            ->where('user_id', $userId)
+            ->where('created_at >=', $sinceStr)
+            ->groupBy('DATE(created_at)')
+            ->get()
+            ->getResultArray();
+
+        $examRows = $this->db->table('exam_attempts ea')
+            ->select('DATE(ea.submitted_at) AS active_date, COUNT(exa.id) AS total')
+            ->join('exam_answers exa', 'exa.exam_attempt_id = ea.id AND exa.selected_option_id IS NOT NULL', 'left')
+            ->where('ea.user_id', $userId)
+            ->whereIn('ea.status', ['completed', 'expired'])
+            ->where('ea.submitted_at >=', $sinceStr)
+            ->groupBy('DATE(ea.submitted_at)')
+            ->get()
+            ->getResultArray();
+
+        $materialRows = $this->db->table('material_progress')
+            ->select('DATE(completed_at) AS active_date')
+            ->where('user_id', $userId)
+            ->where('is_completed', 1)
+            ->where('completed_at >=', $sinceStr)
+            ->groupBy('DATE(completed_at)')
+            ->get()
+            ->getResultArray();
+
+        $activeDates    = [];
+        $todayQuestions = 0;
+
+        foreach ($practiceRows as $row) {
+            $d = (string) ($row['active_date'] ?? '');
+            if ($d !== '') {
+                $activeDates[$d] = true;
+                if ($d === $todayStr) {
+                    $todayQuestions += (int) $row['total'];
+                }
+            }
+        }
+
+        foreach ($examRows as $row) {
+            $d = (string) ($row['active_date'] ?? '');
+            if ($d !== '') {
+                $activeDates[$d] = true;
+                if ($d === $todayStr) {
+                    $todayQuestions += (int) $row['total'];
+                }
+            }
+        }
+
+        foreach ($materialRows as $row) {
+            $d = (string) ($row['active_date'] ?? '');
+            if ($d !== '') {
+                $activeDates[$d] = true;
+            }
+        }
+
+        $activeToday = isset($activeDates[$todayStr]);
+        $cursor      = $activeToday ? $nowJakarta : $nowJakarta->subDays(1);
+        $streakDays  = 0;
+
+        for ($i = 0; $i < 60; $i++) {
+            $checkDate = $cursor->subDays($i)->toDateString();
+            if (! isset($activeDates[$checkDate])) {
+                break;
+            }
+            $streakDays++;
+        }
+
+        return [
+            'today_questions' => $todayQuestions,
+            'daily_target'    => $dailyTarget,
+            'target_pct'      => min(100, (int) round(($todayQuestions / max(1, $dailyTarget)) * 100)),
+            'streak_days'     => $streakDays,
+            'active_today'    => $activeToday,
+        ];
+    }
+
+    /**
+     * Hitung jumlah soal unik yang pernah salah dijawab / skor TKP belum maksimal (< 5).
+     */
+    public function getWrongQuestionCount(int $userId): int
+    {
+        $examIds = $this->db->table('exam_answers exa')
+            ->select('DISTINCT exa.question_id', false)
+            ->join('exam_attempts ea', 'ea.id = exa.exam_attempt_id')
+            ->join('questions q', 'q.id = exa.question_id')
+            ->where('ea.user_id', $userId)
+            ->whereIn('ea.status', ['completed', 'expired'])
+            ->where('exa.selected_option_id IS NOT NULL', null, false)
+            ->where('q.is_active', 1)
+            ->groupStart()
+                ->groupStart()
+                    ->where('q.scoring_type', 'scale')
+                    ->where('exa.score_earned <', 5)
+                ->groupEnd()
+                ->orGroupStart()
+                    ->where('q.scoring_type !=', 'scale')
+                    ->where('exa.is_correct', 0)
+                ->groupEnd()
+            ->groupEnd()
+            ->get()
+            ->getResultArray();
+
+        $practiceIds = $this->db->table('practice_logs pl')
+            ->select('DISTINCT pl.question_id', false)
+            ->join('questions q', 'q.id = pl.question_id')
+            ->where('pl.user_id', $userId)
+            ->where('q.is_active', 1)
+            ->groupStart()
+                ->groupStart()
+                    ->where('q.scoring_type', 'scale')
+                    ->where('pl.score_earned <', 5)
+                ->groupEnd()
+                ->orGroupStart()
+                    ->where('q.scoring_type !=', 'scale')
+                    ->where('pl.is_correct', 0)
+                ->groupEnd()
+            ->groupEnd()
+            ->get()
+            ->getResultArray();
+
+        $unique = [];
+        foreach (array_merge($examIds, $practiceIds) as $row) {
+            $unique[(int) $row['question_id']] = true;
+        }
+
+        return count($unique);
     }
 
     /**
@@ -95,23 +277,23 @@ class AnalyticsService
     public function getSubTopicPerformance(int $userId): array
     {
         $examRows = $this->db->table('exam_answers exa')
-            ->select("c.code AS category_code, COALESCE(NULLIF(q.sub_category, ''), 'Umum') AS sub_category, COUNT(*) AS attempts_count, SUM(exa.score_earned) AS total_earned, SUM(CASE WHEN q.scoring_type = 'scale' THEN 5 ELSE q.correct_score END) AS max_possible")
+            ->select("c.id AS category_id, c.code AS category_code, COALESCE(NULLIF(q.sub_category, ''), 'Umum') AS sub_category, COUNT(*) AS attempts_count, SUM(exa.score_earned) AS total_earned, SUM(CASE WHEN q.scoring_type = 'scale' THEN 5 ELSE q.correct_score END) AS max_possible")
             ->join('exam_attempts ea', 'ea.id = exa.exam_attempt_id')
             ->join('questions q', 'q.id = exa.question_id')
             ->join('categories c', 'c.id = q.category_id')
             ->where('ea.user_id', $userId)
             ->whereIn('ea.status', ['completed', 'expired'])
             ->where('exa.selected_option_id IS NOT NULL', null, false)
-            ->groupBy('c.code, sub_category')
+            ->groupBy('c.id, c.code, sub_category')
             ->get()
             ->getResultArray();
 
         $practiceRows = $this->db->table('practice_logs pl')
-            ->select("c.code AS category_code, COALESCE(NULLIF(q.sub_category, ''), 'Umum') AS sub_category, COUNT(*) AS attempts_count, SUM(pl.score_earned) AS total_earned, SUM(CASE WHEN q.scoring_type = 'scale' THEN 5 ELSE q.correct_score END) AS max_possible")
+            ->select("c.id AS category_id, c.code AS category_code, COALESCE(NULLIF(q.sub_category, ''), 'Umum') AS sub_category, COUNT(*) AS attempts_count, SUM(pl.score_earned) AS total_earned, SUM(CASE WHEN q.scoring_type = 'scale' THEN 5 ELSE q.correct_score END) AS max_possible")
             ->join('questions q', 'q.id = pl.question_id')
             ->join('categories c', 'c.id = q.category_id')
             ->where('pl.user_id', $userId)
-            ->groupBy('c.code, sub_category')
+            ->groupBy('c.id, c.code, sub_category')
             ->get()
             ->getResultArray();
 
@@ -120,6 +302,7 @@ class AnalyticsService
             $key = $row['category_code'] . '|' . $row['sub_category'];
             if (! isset($merged[$key])) {
                 $merged[$key] = [
+                    'category_id'    => (int) $row['category_id'],
                     'category_code'  => $row['category_code'],
                     'sub_category'   => $row['sub_category'],
                     'attempts_count' => 0,

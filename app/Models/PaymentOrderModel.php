@@ -14,6 +14,8 @@ class PaymentOrderModel extends Model
         'user_id',
         'order_code',
         'amount',
+        'voucher_code',
+        'discount_amount',
         'payment_method',
         'gateway',
         'snap_token',
@@ -26,6 +28,15 @@ class PaymentOrderModel extends Model
         'verified_by',
         'verified_at',
     ];
+
+    public function getLatestPendingByUser(int $userId): ?array
+    {
+        return $this->select('id, order_code, amount, voucher_code, discount_amount, payment_method, gateway, snap_token, payment_url, gateway_status, created_at')
+            ->where('user_id', $userId)
+            ->where('status', 'pending')
+            ->orderBy('id', 'DESC')
+            ->first();
+    }
 
     public function getByUser(int $userId, int $limit = 50): array
     {

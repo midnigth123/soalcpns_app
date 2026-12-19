@@ -68,6 +68,12 @@ class TryoutPackageController extends BaseController
         $slug         = ($slugBase !== '' ? $slugBase : 'paket') . '-' . time() . '-' . bin2hex(random_bytes(3));
         $categoryId   = $packageType === 'latihan_kategori' ? $rawCatId : null;
 
+        $startsAt = $this->parseScheduleDatetime($this->request->getPost('starts_at'));
+        $endsAt   = $this->parseScheduleDatetime($this->request->getPost('ends_at'));
+        if ($startsAt !== null && $endsAt !== null && strtotime($endsAt) <= strtotime($startsAt)) {
+            return redirect()->back()->withInput()->with('error', 'Waktu selesai jadwal event harus lebih akhir dari waktu mulai.');
+        }
+
         $packageId = $packageModel->insert([
             'title'            => $title,
             'slug'             => $slug,
@@ -79,6 +85,8 @@ class TryoutPackageController extends BaseController
             'is_active'        => $this->request->getPost('is_active') ? 1 : 0,
             'access_level'     => $this->request->getPost('access_level') === 'free' ? 'free' : 'premium',
             'price'            => max(0, (int) ($this->request->getPost('price') ?? 49000)),
+            'starts_at'        => $startsAt,
+            'ends_at'          => $endsAt,
         ], true);
 
         if (! $packageId) {
@@ -299,6 +307,16 @@ class TryoutPackageController extends BaseController
             }
 
             $updateData['is_active'] = ! empty($postData['is_active']) ? 1 : 0;
+
+            if (array_key_exists('starts_at', $postData) || array_key_exists('ends_at', $postData)) {
+                $startsAt = $this->parseScheduleDatetime($postData['starts_at'] ?? null);
+                $endsAt   = $this->parseScheduleDatetime($postData['ends_at'] ?? null);
+                if ($startsAt !== null && $endsAt !== null && strtotime($endsAt) <= strtotime($startsAt)) {
+                    return redirect()->to('/admin/packages')->with('error', 'Waktu selesai jadwal event harus lebih akhir dari waktu mulai.');
+                }
+                $updateData['starts_at'] = $startsAt;
+                $updateData['ends_at']   = $endsAt;
+            }
         }
 
         $db = Database::connect();
@@ -372,5 +390,19 @@ class TryoutPackageController extends BaseController
         $packageModel->update($packageId, ['access_level' => $newLevel]);
 
         return redirect()->to('/admin/packages')->with('success', "Paket \"{$package['title']}\" diubah menjadi " . strtoupper($newLevel) . '.');
+    }
+
+    private function parseScheduleDatetime(mixed $raw): ?string
+    {
+        $val = is_scalar($raw) ? trim((string) $raw) : '';
+        if ($val === '') {
+            return null;
+        }
+
+        try {
+            return Time::parse(str_replace('T', ' ', $val), 'Asia/Jakarta')->toDateTimeString();
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 }

@@ -18,7 +18,12 @@ class TryoutController extends BaseController
         $categoryModel = new CategoryModel();
         $userModel     = new UserModel();
 
-        $packages   = $packageModel->getActivePackages('tryout_akbar');
+        $rawPackages = $packageModel->getActivePackages('tryout_akbar');
+        $packages    = [];
+        foreach ($rawPackages as $pkg) {
+            $pkg['schedule'] = $packageModel->getScheduleState($pkg);
+            $packages[]      = $pkg;
+        }
         $allHistory = $attemptModel->getHistoryByUser($userId);
         $hasPremium = $userModel->hasPremiumAccess($userId);
 

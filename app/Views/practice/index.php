@@ -19,6 +19,40 @@
     <?php endif; ?>
 </div>
 
+<!-- Pintasan Bank Kesalahan & Bookmark Soal -->
+<div class="row g-3 mb-4">
+    <div class="col-md-6">
+        <div class="card card-hover border-danger-subtle h-100">
+            <div class="card-body p-3 p-lg-4 d-flex justify-content-between align-items-center gap-3">
+                <div>
+                    <div class="fw-bold text-dark"><i class="bi bi-arrow-repeat text-danger me-1"></i> Bank Kesalahan (Ulangi Soal Salah)</div>
+                    <div class="small text-muted">
+                        <?= esc($wrongCount ?? 0) ?> soal yang pernah salah atau belum optimal siap dilatih ulang.
+                    </div>
+                </div>
+                <a href="<?= site_url('latihan/review?mode=wrong') ?>" class="btn btn-sm btn-outline-danger flex-shrink-0">
+                    Mulai Review &rarr;
+                </a>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card card-hover border-warning-subtle h-100">
+            <div class="card-body p-3 p-lg-4 d-flex justify-content-between align-items-center gap-3">
+                <div>
+                    <div class="fw-bold text-dark"><i class="bi bi-bookmark-star-fill text-warning me-1"></i> Soal Tersimpan (Bookmark)</div>
+                    <div class="small text-muted">
+                        <?= esc($bookmarkCount ?? 0) ?> soal sulit yang Anda tandai untuk diulang kembali.
+                    </div>
+                </div>
+                <a href="<?= site_url('latihan/review?mode=bookmark') ?>" class="btn btn-sm btn-outline-warning text-dark flex-shrink-0">
+                    Buka Bookmark &rarr;
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Filter Kategori Cepat -->
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
     <div class="d-flex flex-wrap gap-2" id="practiceCatFilter">

@@ -31,10 +31,12 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
     $routes->get('materi/(:segment)', 'MaterialController::show/$1');
     $routes->post('materi/(:num)/toggle-complete', 'MaterialController::toggleComplete/$1');
 
-    // Modul Latihan Soal Per Sub-Materi
+    // Modul Latihan Soal Per Sub-Materi & Review
     $routes->get('latihan', 'PracticeController::index');
     $routes->get('latihan/sesi', 'PracticeController::session');
+    $routes->get('latihan/review', 'PracticeController::review');
     $routes->post('latihan/check-answer', 'PracticeController::checkAnswer');
+    $routes->post('soal/bookmark/(:num)', 'PracticeController::toggleBookmark/$1');
 
     // Modul Try Out & Simulasi CAT
     $routes->get('tryout', 'TryoutController::index');
@@ -51,6 +53,8 @@ $routes->group('', ['filter' => 'auth'], static function (RouteCollection $route
     // Upgrade Premium & Pembayaran Peserta
     $routes->get('upgrade', 'UpgradeController::index');
     $routes->get('upgrade/qris', 'UpgradeController::qrisImage');
+    $routes->post('upgrade/voucher', 'UpgradeController::applyVoucher');
+    $routes->post('upgrade/voucher/clear', 'UpgradeController::clearVoucher');
     $routes->post('upgrade/pay', 'UpgradeController::createMidtransPayment');
     $routes->get('upgrade/check/(:segment)', static fn () => redirect()->to('/upgrade'));
     $routes->post('upgrade/check/(:segment)', 'UpgradeController::checkMidtransStatus/$1');
@@ -97,6 +101,9 @@ $routes->group('admin', ['filter' => ['auth', 'role:admin'], 'namespace' => 'App
     // Verifikasi Pembayaran, Rekap Hasil & Kelola Pengguna
     $routes->get('orders', 'OrderController::index');
     $routes->post('orders/settings', 'OrderController::saveSettings');
+    $routes->post('orders/vouchers/store', 'OrderController::storeVoucher');
+    $routes->post('orders/vouchers/(:num)/toggle', 'OrderController::toggleVoucher/$1');
+    $routes->post('orders/vouchers/(:num)/delete', 'OrderController::deleteVoucher/$1');
     $routes->post('orders/(:num)/approve', 'OrderController::approve/$1');
     $routes->post('orders/(:num)/reject', 'OrderController::reject/$1');
     $routes->get('orders/(:num)/proof', 'OrderController::viewProof/$1');
